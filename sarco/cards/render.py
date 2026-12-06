@@ -6,7 +6,8 @@ import os, random, math
 from PIL import Image, ImageDraw, ImageFont, ImageFilter
 
 FORMATS = {"story": (1080, 1920), "square": (1080, 1080), "portrait": (1080, 1350)}
-FONT_DIR = os.environ.get("SARCO_FONT_DIR", "/usr/share/fonts/truetype/dejavu")
+_BUNDLED = os.path.join(os.path.dirname(__file__), "fonts")   # DejaVu is shipped with the app: no dependence on system fonts
+FONT_DIR = os.environ.get("SARCO_FONT_DIR") or _BUNDLED
 
 def _font(bold_serif: bool, size: int):
     name = "DejaVuSerif-Bold.ttf" if bold_serif else "DejaVuSans.ttf"

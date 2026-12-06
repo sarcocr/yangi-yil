@@ -58,7 +58,8 @@ def make_server(svc: Service, bot_token, static_dir, host="127.0.0.1", port=8000
             fmt = b.get("format") if b.get("format") in FORMATS else "portrait"
             im = render_card(tpl, fmt, b["to"].strip(), (u["first_name"] or "")[:24], g["text"][:400], svc.unlock_at.year + 1); buf = io.BytesIO(); im.save(buf, "PNG")
             return (buf.getvalue(), "image/png")
-        except Exception: raise ApiError(503, "render_unavailable")
+        except Exception:
+            import logging; logging.getLogger("sarco").exception("card render failed"); raise ApiError(503, "render_unavailable")
     @route("GET", "/api/calendar")
     def _(u, b, m): return svc.calendar(u)
     @route("GET", "/api/forecast")
