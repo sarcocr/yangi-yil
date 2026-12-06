@@ -29,11 +29,16 @@ class Bot:
         self.stop = threading.Event(); self.photo_id = None
 
     def api(self, method, **p):
-        req = urllib.request.Request(f"{self.base}/bot{self.token}/{method}", data=json.dumps(p).encode(), headers={"Content-Type": "application/json"})
-        try:
-            with urllib.request.urlopen(req, timeout=40) as r: return json.loads(r.read())["result"]
-        except urllib.error.HTTPError as e:
-            log.error("telegram %s -> HTTP %s %s", method, e.code, e.read()[:200]); raise
+        data = json.dumps(p).encode(); last = None
+        for attempt in range(3):  # transient network resets (Errno 104) are retried; HTTP errors are not
+            req = urllib.request.Request(f"{self.base}/bot{self.token}/{method}", data=data, headers={"Content-Type": "application/json"})
+            try:
+                with urllib.request.urlopen(req, timeout=40) as r: return json.loads(r.read())["result"]
+            except urllib.error.HTTPError as e:
+                log.error("telegram %s -> HTTP %s %s", method, e.code, e.read()[:200]); raise
+            except (urllib.error.URLError, ConnectionError, TimeoutError) as e:
+                last = e; log.warning("telegram %s network error (try %s/3): %s", method, attempt + 1, e); time.sleep(1 + attempt)
+        raise last
     # ---------- keyboards
     def menu(self, lang, code=None):
         t = T[lang]; w = lambda text, path: {"text": text, "web_app": {"url": f"{self.web}/{path}"}}
