@@ -16,8 +16,27 @@ class Limiter:
             if len(q) >= self.n: return False
             q.append(t); return True
 
-def make_server(svc: Service, bot_token, static_dir, host="127.0.0.1", port=8000, dev_auth=False, rate=60, bot_username=""):
-    lim = Limiter(rate); static = Path(static_dir).resolve()
+class CardStore:
+    """Short-lived public PNGs (unguessable 128-bit names) so Telegram's share dialog can show the card. Auto-deleted after TTL."""
+    def __init__(self, root=None, ttl=86400, cap=500):
+        import tempfile
+        self.root = Path(root or os.environ.get("SARCO_CARD_DIR") or Path(tempfile.gettempdir()) / "sarco_cards"); self.root.mkdir(parents=True, exist_ok=True)
+        self.ttl, self.cap = ttl, cap
+    def put(self, png: bytes) -> str:
+        import secrets
+        self._clean(); tok = secrets.token_urlsafe(16); (self.root / f"{tok}.png").write_bytes(png); return tok
+    def get(self, tok):
+        f = self.root / f"{tok}.png"
+        return f.read_bytes() if re.fullmatch(r"[A-Za-z0-9_-]{16,40}", tok) and f.is_file() and time.time() - f.stat().st_mtime < self.ttl else None
+    def _clean(self):
+        files = sorted(self.root.glob("*.png"), key=lambda f: f.stat().st_mtime)
+        for f in files:
+            if time.time() - f.stat().st_mtime > self.ttl: f.unlink(missing_ok=True)
+        files = sorted(self.root.glob("*.png"), key=lambda f: f.stat().st_mtime)
+        for f in files[:max(0, len(files) - self.cap + 1)]: f.unlink(missing_ok=True)
+
+def make_server(svc: Service, bot_token, static_dir, host="127.0.0.1", port=8000, dev_auth=False, rate=60, bot_username="", bot=None, public_url="", card_dir=None):
+    lim = Limiter(rate); static = Path(static_dir).resolve(); cards = CardStore(card_dir); public_url = (public_url or "").strip(); public_url = public_url if (not public_url or public_url.startswith("http")) else "https://" + public_url
     R = []
     def route(method, pat):
         def d(f): R.append((method, re.compile("^" + pat + "$"), f)); return f
@@ -25,7 +44,7 @@ def make_server(svc: Service, bot_token, static_dir, host="127.0.0.1", port=8000
     @route("GET", "/api/time")
     def _(u, b, m): return {**svc.time_info(), "bot": bot_username, "build": "v3-2026-12-06"}
     @route("GET", "/api/me")
-    def _(u, b, m): return {"id": u["tg_id"], "name": u["first_name"], "lang": u["lang"], "notif": bool(u["notif"]), "tree": svc.my_tree(u), "is_admin": u["tg_id"] in svc.admins}
+    def _(u, b, m): return {"id": u["tg_id"], "name": u["first_name"], "lang": u["lang"], "notif": bool(u["notif"]), "region": u["region"], "tree": svc.my_tree(u), "is_admin": u["tg_id"] in svc.admins}
     @route("POST", "/api/settings")
     def _(u, b, m): return svc.settings(u, b.get("lang"), b.get("notif"))
     @route("POST", "/api/tree")
@@ -48,18 +67,33 @@ def make_server(svc: Service, bot_token, static_dir, host="127.0.0.1", port=8000
     def _(u, b, m):
         from .cards.render import TEMPLATES, TEMPLATE_ORDER
         return {"templates": [{"key": k, "label": TEMPLATES[k]["label"]} for k in TEMPLATE_ORDER]}
-    @route("POST", "/api/greeting")
-    def _(u, b, m):
-        g = svc.greeting_card(u, b.get("to"), b.get("relation"), b.get("style"), b.get("length"))
-        if not b.get("image"): return g
+    def card_png(u, b, g):
         try:
             from .cards.render import render_card, TEMPLATES, FORMATS; import io
             tpl = b.get("template") if b.get("template") in TEMPLATES else "midnight_gold"
             fmt = b.get("format") if b.get("format") in FORMATS else "portrait"
             im = render_card(tpl, fmt, b["to"].strip(), (u["first_name"] or "")[:24], g["text"][:400], svc.unlock_at.year + 1); buf = io.BytesIO(); im.save(buf, "PNG")
-            return (buf.getvalue(), "image/png")
+            return buf.getvalue()
         except Exception:
             import logging; logging.getLogger("sarco").exception("card render failed"); raise ApiError(503, "render_unavailable")
+    @route("POST", "/api/greeting")
+    def _(u, b, m):
+        g = svc.greeting_card(u, b.get("to"), b.get("relation"), b.get("style"), b.get("length"))
+        if not b.get("image"): return g
+        return (card_png(u, b, g), "image/png")
+    @route("POST", "/api/greeting/share")
+    def _(u, b, m):
+        """Render the card, optionally drop it into the user's own Telegram chat (with a 'share with a friend' button),
+        and return a public image URL for Telegram's share dialog (user then picks the recipient)."""
+        g = svc.greeting_card(u, b.get("to"), b.get("relation"), b.get("style"), b.get("length")); png = card_png(u, b, g)
+        base = (public_url or "").rstrip("/") or ("https://" + (b.get("_host") or ""))
+        url = f"{base}/card/{cards.put(png)}.png"; sent = False
+        if b.get("send"):
+            if not bot: raise ApiError(503, "bot_unavailable")
+            try: bot.send_photo(u["tg_id"], png, g["text"], bot.share_markup(u["lang"], url, g["text"])); sent = True
+            except Exception:
+                import logging; logging.getLogger("sarco").exception("sendPhoto to user failed"); raise ApiError(502, "send_failed")
+        return {"url": url, "text": g["text"], "sent": sent}
     @route("GET", "/api/calendar")
     def _(u, b, m): return svc.calendar(u)
     @route("GET", "/api/forecast")
@@ -94,6 +128,10 @@ def make_server(svc: Service, bot_token, static_dir, host="127.0.0.1", port=8000
             raise AuthError("unauthorized")
         def _handle(self, method):
             path = self.path.split("?")[0]
+            mc = re.fullmatch(r"/card/([A-Za-z0-9_-]{16,40})\.png", path)
+            if mc and method == "GET":
+                png = cards.get(mc[1])
+                return self._send(200, png, "image/png") if png else self._send(404, {"error": "not_found"})
             if not path.startswith("/api/"):
                 if method != "GET": return self._send(405, {"error": "method"})
                 f = (static / (path.lstrip("/") or "index.html")).resolve()
@@ -107,6 +145,7 @@ def make_server(svc: Service, bot_token, static_dir, host="127.0.0.1", port=8000
                 try: body = json.loads(self.rfile.read(n) or b"{}")
                 except ValueError: raise ApiError(400, "bad_json")
                 if not isinstance(body, dict): raise ApiError(400, "bad_json")
+                body["_host"] = (self.headers.get("X-Forwarded-Host") or self.headers.get("Host") or "").split(",")[0].strip()
                 for mt, rx, fn in R:
                     m = rx.match(path)
                     if mt == method and m:
@@ -129,15 +168,15 @@ def main():
     dev = e.get("SARCO_DEV_AUTH") == "1"
     if not e.get("BOT_TOKEN") and not dev: raise SystemExit("BOT_TOKEN required (or SARCO_DEV_AUTH=1 for local dev only)")
     if e.get("DATABASE_URL"): print("NOTE: DATABASE_URL is ignored; this build uses SQLite at DB_PATH (PostgreSQL adapter not implemented). Mount a volume for DB_PATH.")
-    bot_user = e.get("BOT_USERNAME", "").strip().lstrip("@")
+    bot_user = e.get("BOT_USERNAME", "").strip().lstrip("@"); bot_obj = None
     if e.get("BOT_TOKEN"):
         from .bot import Bot
         b = Bot(e["BOT_TOKEN"], svc, e.get("WEBAPP_URL", ""), e.get("TELEGRAM_API_BASE") or "https://api.telegram.org")
         try:
             me = b.api("getMe"); bot_user = me.get("username") or bot_user; print("bot ok: @" + bot_user)  # the token's real username wins over a mistyped BOT_USERNAME
         except Exception as ex: print("BOT TOKEN CHECK FAILED:", ex)
-        threading.Thread(target=b.run, daemon=True).start()
+        threading.Thread(target=b.run, daemon=True).start(); bot_obj = b
     host = e.get("HOST") or ("0.0.0.0" if e.get("PORT") else "127.0.0.1")
-    s = make_server(svc, e.get("BOT_TOKEN", ""), e.get("STATIC_DIR", str(Path(__file__).parent.parent / "web")), host, int(e.get("PORT", "8000")), dev, bot_username=bot_user)
+    s = make_server(svc, e.get("BOT_TOKEN", ""), e.get("STATIC_DIR", str(Path(__file__).parent.parent / "web")), host, int(e.get("PORT", "8000")), dev, bot_username=bot_user, bot=bot_obj, public_url=e.get("WEBAPP_URL", ""))
     print("SARCO listening", s.server_address); s.serve_forever()
 if __name__ == "__main__": main()

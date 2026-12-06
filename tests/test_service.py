@@ -139,6 +139,16 @@ class HttpTests(unittest.TestCase):
     def init(self, uid, name="T", age=0, token=TOKEN):
         import time; f = {"auth_date": str(int(time.time()) - age), "query_id": "q", "user": json.dumps({"id": uid, "first_name": name})}
         return build_init_data(f, token)
+    def test_region_is_remembered_in_me(self):
+        i = self.init(555, "Reg")
+        self.assertIsNone(self.call("GET", "/api/me", init=i)[1]["region"])           # first visit: not chosen yet
+        self.assertEqual(self.call("POST", "/api/region", {"region": "tashkent_city"}, init=i)[0], 200)
+        self.assertEqual(self.call("GET", "/api/me", init=i)[1]["region"], "tashkent_city")  # never asked again
+    def test_bot_menu_card_opens_real_greeting_page(self):
+        from sarco.bot import Bot
+        kb = Bot("1:x", self.svc, "https://example.com").menu("uz")["inline_keyboard"]
+        urls = [b["web_app"]["url"] for row in kb for b in row if "web_app" in b]
+        self.assertIn("https://example.com/#tabrik", urls); self.assertNotIn("https://example.com/#card", urls)
     def test_auth_required_and_forged_rejected(self):
         self.assertEqual(self.call("GET", "/api/me")[0], 401)
         self.assertEqual(self.call("GET", "/api/me", init=self.init(1, token="999:OTHER"))[0], 401)

@@ -5,17 +5,17 @@ log = logging.getLogger("sarco.bot")
 T = {
  "uz": {"hello": "🎄 SARCO’ga xush kelibsiz, {n}!\nArchangizni yarating, do‘stlaringizni o‘yinga taklif qiling va Yangi yil mo‘jizasini kuting.", "pick": "Tilni tanlang:",
         "tree": "🎄 Mening archam", "game": "🎮 Do‘stlar bilan o‘yin", "card": "🎁 Tabrik yaratish", "wish": "💌 Tilaklar qutisi", "res": "📊 Natijalarim", "me": "👤 Profilim",
-        "lang": "🌐 Til", "help": "ℹ️ Yordam", "open": "🎄 Archani ochish", "invited": "🎁 Do‘stingiz sizni o‘yinga taklif qildi! Tugmani bosib 12 ta savolga javob bering.",
+        "lang": "🌐 Til", "help": "ℹ️ Yordam", "open": "🎄 Archani ochish", "share": "📤 Do‘stga ulashish", "invited": "🎁 Do‘stingiz sizni o‘yinga taklif qildi! Tugmani bosib 12 ta savolga javob bering.",
         "helptxt": "SARCO: archa yarating, havolani do‘stlarga yuboring, ular sizni qanchalik bilishini ko‘ring. Menyu tugmalari Mini App’ni ochadi.",
         "n_friend": "✅ {f} o‘yinni tugatdi: {s}/12", "n_reward": "🎁 Archangiz yangi bezak oldi!", "soon": "Tez orada", "saved": "Til saqlandi ✅", "blocked": "Hisobingiz bloklangan."},
  "ru": {"hello": "🎄 Добро пожаловать в SARCO, {n}!\nСоздайте ёлку, пригласите друзей в игру и ждите новогоднее чудо.", "pick": "Выберите язык:",
         "tree": "🎄 Моя ёлка", "game": "🎮 Игра с друзьями", "card": "🎁 Создать открытку", "wish": "💌 Ящик желаний", "res": "📊 Мои результаты", "me": "👤 Профиль",
-        "lang": "🌐 Язык", "help": "ℹ️ Помощь", "open": "🎄 Открыть ёлку", "invited": "🎁 Друг приглашает вас в игру! Нажмите кнопку и ответьте на 12 вопросов.",
+        "lang": "🌐 Язык", "help": "ℹ️ Помощь", "open": "🎄 Открыть ёлку", "share": "📤 Поделиться с другом", "invited": "🎁 Друг приглашает вас в игру! Нажмите кнопку и ответьте на 12 вопросов.",
         "helptxt": "SARCO: создайте ёлку, отправьте ссылку друзьям и узнайте, как хорошо они вас знают. Кнопки меню открывают Mini App.",
         "n_friend": "✅ {f} завершил(а) игру: {s}/12", "n_reward": "🎁 Ваша ёлка получила новое украшение!", "soon": "Скоро", "saved": "Язык сохранён ✅", "blocked": "Ваш аккаунт заблокирован."},
  "en": {"hello": "🎄 Welcome to SARCO, {n}!\nGrow your tree, invite friends to play and wait for the New Year magic.", "pick": "Choose your language:",
         "tree": "🎄 My tree", "game": "🎮 Play with friends", "card": "🎁 Make a card", "wish": "💌 Wish box", "res": "📊 My results", "me": "👤 Profile",
-        "lang": "🌐 Language", "help": "ℹ️ Help", "open": "🎄 Open tree", "invited": "🎁 A friend invited you to play! Tap the button and answer 12 questions.",
+        "lang": "🌐 Language", "help": "ℹ️ Help", "open": "🎄 Open tree", "share": "📤 Share with a friend", "invited": "🎁 A friend invited you to play! Tap the button and answer 12 questions.",
         "helptxt": "SARCO: grow a tree, send the link to friends and see how well they know you. Menu buttons open the Mini App.",
         "n_friend": "✅ {f} finished the game: {s}/12", "n_reward": "🎁 Your tree got a new ornament!", "soon": "Coming soon", "saved": "Language saved ✅", "blocked": "Your account is blocked."}}
 
@@ -39,11 +39,25 @@ class Bot:
             except (urllib.error.URLError, ConnectionError, TimeoutError) as e:
                 last = e; log.warning("telegram %s network error (try %s/3): %s", method, attempt + 1, e); time.sleep(1 + attempt)
         raise last
+    def send_photo(self, chat_id, png: bytes, caption="", reply_markup=None):
+        """Upload a PNG to a chat (multipart/form-data, stdlib only)."""
+        import uuid; bd = uuid.uuid4().hex; parts = []
+        for k, v in (("chat_id", str(chat_id)), ("caption", caption[:1000]), ("reply_markup", json.dumps(reply_markup) if reply_markup else "")):
+            if v: parts.append(f'--{bd}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n'.encode())
+        parts.append(f'--{bd}\r\nContent-Disposition: form-data; name="photo"; filename="tabrik.png"\r\nContent-Type: image/png\r\n\r\n'.encode() + png + b"\r\n")
+        parts.append(f"--{bd}--\r\n".encode())
+        req = urllib.request.Request(f"{self.base}/bot{self.token}/sendPhoto", data=b"".join(parts), headers={"Content-Type": f"multipart/form-data; boundary={bd}"})
+        with urllib.request.urlopen(req, timeout=60) as r: return json.loads(r.read())["result"]
+
+    def share_markup(self, lang, image_url, text=""):
+        from urllib.parse import quote
+        return {"inline_keyboard": [[{"text": T[lang]["share"], "url": f"https://t.me/share/url?url={quote(image_url, safe='')}&text={quote(text[:300], safe='')}"}]]}
+
     # ---------- keyboards
     def menu(self, lang, code=None):
         t = T[lang]; w = lambda text, path: {"text": text, "web_app": {"url": f"{self.web}/{path}"}}
         if not self.web.startswith("https://"): w = lambda text, path: {"text": text, "callback_data": "soon"}  # Telegram requires https for web_app
-        return {"inline_keyboard": [[w(t["tree"], "#tree")], [w(t["game"], "#game"), w(t["card"], "#card")], [w(t["wish"], "#wish"), w(t["res"], "#res")],
+        return {"inline_keyboard": [[w(t["tree"], "#tree")], [w(t["game"], "#game"), w(t["card"], "#tabrik")], [w(t["wish"], "#wish"), w(t["res"], "#res")],
                 [w(t["me"], "#me"), {"text": t["lang"], "callback_data": "lang"}], [{"text": t["help"], "callback_data": "help"}]]}
     @property
     def LANGS(self): return self.langs()

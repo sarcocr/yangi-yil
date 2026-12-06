@@ -23,3 +23,5 @@ Browser e2e (e2e.py, headless Chromium, real server): create tree, owner 12 answ
 | Admin UI, question admin, reports UI | NOT IMPLEMENTED | |
 | Docker, backup guide | NOT IMPLEMENTED | |
 | Premium visual QA / custom illustrations | PARTIAL | SVG tree only |
+
+| Card -> user's Telegram chat + 'Share with a friend' button (t.me/share) | PASS (fake Telegram API) | tests/test_share.py; real Telegram untested |
