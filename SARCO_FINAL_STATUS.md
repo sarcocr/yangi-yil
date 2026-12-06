@@ -17,8 +17,9 @@ Browser e2e (e2e.py, headless Chromium, real server): create tree, owner 12 answ
 | Real Telegram (initData, startapp, share) | BLOCKED | needs BOT_TOKEN + HTTPS domain |
 | FastAPI/SQLAlchemy/Alembic/PostgreSQL | NOT IMPLEMENTED | no network to install; Service is framework-free, SQL portable |
 | aiogram bot | NOT IMPLEMENTED | Service.outbox()/mark_sent ready |
-| Greeting card image export | NOT IMPLEMENTED in app | renderer exists, unwired |
-| 3D museum + uploads | NOT IMPLEMENTED | UI shows "soon" |
+| Greeting card image (10 designs, picker, PNG download) | PASS (local) | tests/test_cards.py, e2e.py |
+| Name toys on tree: 12/12 top, 1/12 bottom, linear, no overlap | PASS | tests/test_toys.py, e2e.py |
+| 3D museum (walk-in ring, drag, tap-zoom; photos stay on device) | PASS (local, desktop Chromium) | e2e.py; real phone untested |
 | Admin UI, question admin, reports UI | NOT IMPLEMENTED | |
 | Docker, backup guide | NOT IMPLEMENTED | |
 | Premium visual QA / custom illustrations | PARTIAL | SVG tree only |

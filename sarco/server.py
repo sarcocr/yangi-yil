@@ -44,13 +44,19 @@ def make_server(svc: Service, bot_token, static_dir, host="127.0.0.1", port=8000
     def _(u, b, m): return svc.region_battle(u)
     @route("GET", "/api/top")
     def _(u, b, m): return svc.top_trees()
+    @route("GET", "/api/card_templates")
+    def _(u, b, m):
+        from .cards.render import TEMPLATES, TEMPLATE_ORDER
+        return {"templates": [{"key": k, "label": TEMPLATES[k]["label"]} for k in TEMPLATE_ORDER]}
     @route("POST", "/api/greeting")
     def _(u, b, m):
         g = svc.greeting_card(u, b.get("to"), b.get("relation"), b.get("style"), b.get("length"))
         if not b.get("image"): return g
         try:
-            from .cards.render import render_card; import io
-            im = render_card("midnight_gold", "portrait", b["to"].strip(), "", g["text"][:400], svc.unlock_at.year + 1); buf = io.BytesIO(); im.save(buf, "PNG")
+            from .cards.render import render_card, TEMPLATES, FORMATS; import io
+            tpl = b.get("template") if b.get("template") in TEMPLATES else "midnight_gold"
+            fmt = b.get("format") if b.get("format") in FORMATS else "portrait"
+            im = render_card(tpl, fmt, b["to"].strip(), (u["first_name"] or "")[:24], g["text"][:400], svc.unlock_at.year + 1); buf = io.BytesIO(); im.save(buf, "PNG")
             return (buf.getvalue(), "image/png")
         except Exception: raise ApiError(503, "render_unavailable")
     @route("GET", "/api/calendar")

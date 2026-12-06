@@ -98,7 +98,9 @@ class Service:
                 "decorations": rewards, "level": len(rewards), "friend_scores": self._friend_scores(t["id"]), "gifts": [r["kind"] for r in self._q("SELECT kind FROM gifts WHERE tree_id=? ORDER BY id LIMIT 100", t["id"])], "region": user["region"], "questions": self._questions(t["id"], user["lang"])}
 
     def _friend_scores(self, tid):  # who sits where on the tree: low score at the bottom, full score at the top
-        return [{"name": r["first_name"], "score": r["score"]} for r in self._q("SELECT u.first_name, a.score FROM attempts a JOIN users u ON u.id=a.friend_id WHERE a.tree_id=? ORDER BY a.id LIMIT 60", tid)]
+        from .scoring import toy_layout
+        rows = [{"name": r["first_name"], "score": r["score"]} for r in self._q("SELECT u.first_name, a.score FROM attempts a JOIN users u ON u.id=a.friend_id WHERE a.tree_id=? ORDER BY a.id LIMIT 60", tid)]
+        return toy_layout(rows, N_Q)  # [{name,label,score,x,y,w,h,more}] ready to draw; height depends only on score
 
     def set_owner_answers(self, user, answers):
         self._validate_answers(answers)

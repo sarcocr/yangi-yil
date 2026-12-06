@@ -214,7 +214,9 @@ class FriendScoreTests(unittest.TestCase):
     def test_friend_scores_exposed_for_tree_layout(self):
         s = mk(); a = user(s, 1, "Own"); code = s.create_tree(a, "Own")["invite_code"]; s.set_owner_answers(a, [0] * 12)
         s.submit(user(s, 2, "Low"), code, [1] * 12); s.submit(user(s, 3, "High"), code, [0] * 12)
-        self.assertEqual(s.my_tree(a)["friend_scores"], [{"name": "Low", "score": 0}, {"name": "High", "score": 12}])
+        fs = {x["name"]: x for x in s.my_tree(a)["friend_scores"]}
+        self.assertEqual((fs["Low"]["score"], fs["High"]["score"]), (0, 12))
+        self.assertGreater(fs["Low"]["y"], fs["High"]["y"])          # 12/12 hangs above 0/12
 
 class ExtraTests(unittest.TestCase):
     def test_gifts_calendar_forecast(self):
