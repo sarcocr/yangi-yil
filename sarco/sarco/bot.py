@@ -115,7 +115,10 @@ class Bot:
                     off = upd["update_id"] + 1
                     try: self.handle(upd)
                     except Exception: log.exception("update failed")
-                self.flush_outbox()
+                self.flush_outbox(); self.fails = 0
             except urllib.error.HTTPError as e:
                 log.error("getUpdates HTTP %s (409 = another instance uses this token)", e.code); time.sleep(5)
-            except Exception: log.exception("poll error"); time.sleep(3)
+            except Exception as e:  # network problems (e.g. connection reset): one short line, growing pause, never crash
+                fails = getattr(self, "fails", 0) + 1; self.fails = fails
+                log.error("cannot reach Telegram (%s): %s", type(e).__name__, e) if fails < 4 or fails % 20 == 0 else None
+                time.sleep(min(30, 2 * fails))
