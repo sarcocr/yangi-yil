@@ -1,2 +1,0 @@
-# stdlib only. Pillow is optional (greeting-card renderer).
-Pillow>=10
