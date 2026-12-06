@@ -119,7 +119,7 @@ def main():
     bot_user = e.get("BOT_USERNAME", "").strip().lstrip("@")
     if e.get("BOT_TOKEN"):
         from .bot import Bot
-        b = Bot(e["BOT_TOKEN"], svc, e.get("WEBAPP_URL", ""))
+        b = Bot(e["BOT_TOKEN"], svc, e.get("WEBAPP_URL", ""), e.get("TELEGRAM_API_BASE") or "https://api.telegram.org")
         try:
             me = b.api("getMe"); bot_user = me.get("username") or bot_user; print("bot ok: @" + bot_user)  # the token's real username wins over a mistyped BOT_USERNAME
         except Exception as ex: print("BOT TOKEN CHECK FAILED:", ex)

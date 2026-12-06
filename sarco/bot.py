@@ -29,11 +29,16 @@ class Bot:
         self.stop = threading.Event(); self.photo_id = None
 
     def api(self, method, **p):
-        req = urllib.request.Request(f"{self.base}/bot{self.token}/{method}", data=json.dumps(p).encode(), headers={"Content-Type": "application/json"})
-        try:
-            with urllib.request.urlopen(req, timeout=40) as r: return json.loads(r.read())["result"]
-        except urllib.error.HTTPError as e:
-            log.error("telegram %s -> HTTP %s %s", method, e.code, e.read()[:200]); raise
+        data = json.dumps(p).encode(); last = None
+        for attempt in range(3):  # transient network resets (Errno 104) are retried; HTTP errors are not
+            req = urllib.request.Request(f"{self.base}/bot{self.token}/{method}", data=data, headers={"Content-Type": "application/json"})
+            try:
+                with urllib.request.urlopen(req, timeout=40) as r: return json.loads(r.read())["result"]
+            except urllib.error.HTTPError as e:
+                log.error("telegram %s -> HTTP %s %s", method, e.code, e.read()[:200]); raise
+            except (urllib.error.URLError, ConnectionError, TimeoutError) as e:
+                last = e; log.warning("telegram %s network error (try %s/3): %s", method, attempt + 1, e); time.sleep(1 + attempt)
+        raise last
     # ---------- keyboards
     def menu(self, lang, code=None):
         t = T[lang]; w = lambda text, path: {"text": text, "web_app": {"url": f"{self.web}/{path}"}}
@@ -115,7 +120,10 @@ class Bot:
                     off = upd["update_id"] + 1
                     try: self.handle(upd)
                     except Exception: log.exception("update failed")
-                self.flush_outbox()
+                self.flush_outbox(); self.fails = 0
             except urllib.error.HTTPError as e:
                 log.error("getUpdates HTTP %s (409 = another instance uses this token)", e.code); time.sleep(5)
-            except Exception: log.exception("poll error"); time.sleep(3)
+            except Exception as e:  # network problems (e.g. connection reset): one short line, growing pause, never crash
+                fails = getattr(self, "fails", 0) + 1; self.fails = fails
+                log.error("cannot reach Telegram (%s): %s", type(e).__name__, e) if fails < 4 or fails % 20 == 0 else None
+                time.sleep(min(30, 2 * fails))
