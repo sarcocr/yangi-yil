@@ -126,7 +126,10 @@ class Bot:
             return
         lang = u["lang"]; t = T[lang]
         if self.admin.on_message(m, u): return
-        if not self.gate.is_member(u["tg_id"]):      # majburiy obuna: kanalga a'zo bo'lmaguncha hech narsa ishlamaydi
+        if text.startswith("/start") and not u["lang_chosen"]:     # 1-qadam: til tanlash (obunadan oldin)
+            payload = text[6:].strip(); code = payload[5:45] if payload.startswith("tree_") else ""
+            self.api("sendMessage", chat_id=chat, text=PICK_ALL, reply_markup=self.langs(code)); return
+        if not self.gate.is_member(u["tg_id"]):      # 2-qadam: majburiy obuna: kanalga a'zo bo'lmaguncha hech narsa ishlamaydi
             code = text[6:].strip()[5:45] if text.startswith("/start") and text[6:].strip().startswith("tree_") else ""
             self.gate.ask(chat, lang, code); return
         if not text.startswith("/"):
@@ -153,15 +156,16 @@ class Bot:
         u = self._user(c["from"]); chat = c["message"]["chat"]["id"]; d = c.get("data", ""); lang = u["lang"]
         if d.startswith("adm:"): self.admin.on_callback(c, u); return
         if d.startswith("sub:"): self.on_sub_check(c, u, chat, d[4:]); return
+        if d.startswith("L:") and d[2:4] in T:
+            self.svc.settings(u, lang=d[2:4]); lang = d[2:4]; code = d[5:45] if d[4:5] == ":" else ""
+            self.api("answerCallbackQuery", callback_query_id=c["id"], text=T[lang]["saved"])
+            if not self.gate.is_member(u["tg_id"]): self.gate.ask(chat, lang, code); return    # til tanlandi -> endi majburiy obuna
+            self.welcome(chat, self._user(c["from"]), lang, code); return
         if not self.gate.is_member(u["tg_id"]):
             self.api("answerCallbackQuery", callback_query_id=c["id"], text=GATE_T.get(lang, GATE_T["uz"])["no"], show_alert=True); self.gate.ask(chat, lang); return
         if d.startswith("cf:"): self.flow.on_callback(c, u); return
         if d == "rem:off":
             self.svc.set_remind_by_tg(u["tg_id"], False); self.api("answerCallbackQuery", callback_query_id=c["id"], text=REM[lang]["off_done"]); return
-        if d.startswith("L:") and d[2:4] in T:
-            self.svc.settings(u, lang=d[2:4]); lang = d[2:4]; code = d[5:45] if d[4:5] == ":" else ""
-            self.api("answerCallbackQuery", callback_query_id=c["id"], text=T[lang]["saved"])
-            self.welcome(chat, self._user(c["from"]), lang, code); return
         self.api("answerCallbackQuery", callback_query_id=c["id"], text=T[lang]["soon"] if d == "soon" else None)
         if d == "lang": self.api("sendMessage", chat_id=chat, text=T[lang]["pick"], reply_markup=self.LANGS)
         elif d == "help": self.api("sendMessage", chat_id=chat, text=T[lang]["helptxt"])

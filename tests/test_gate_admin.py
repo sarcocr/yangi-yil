@@ -41,8 +41,20 @@ class GateAdminTests(unittest.TestCase):
         for v in ("@yangiyil_tabrigi2027", "https://t.me/yangiyil_tabrigi2027", "t.me/yangiyil_tabrigi2027/", "yangiyil_tabrigi2027"): self.assertEqual(parse_channel(v), "@yangiyil_tabrigi2027")
         self.assertEqual(parse_channel(""), "")
 
+    def lang(self, uid, code="", l="uz"): self.bot.handle(cb(uid, "L:" + l + (":" + code if code else "")))
+
+    def test_first_start_asks_language_then_gate(self):
+        self.bot.handle(msg(7, "/start")); m = self.calls("sendMessage"); self.assertEqual(len(m), 1)
+        self.assertIn("L:uz", json.dumps(m[0]["reply_markup"])); self.assertEqual(self.calls("getChatMember"), [])      # language first, no gate yet
+        Fake.sent.clear(); self.lang(7, l="ru"); ask = self.calls("sendMessage")[0]
+        self.assertIn("подпишитесь", ask["text"]); self.assertEqual(self.calls("sendPhoto"), [])                        # gate in the chosen language
+        self.assertEqual(self.svc._1("SELECT lang, lang_chosen c FROM users WHERE tg_id=7")["lang"], "ru")
+
+    def test_language_then_member_goes_straight_to_welcome(self):
+        Fake.members.add(7); self.bot.handle(msg(7, "/start")); Fake.sent.clear(); self.lang(7); self.assertEqual(len(self.calls("sendPhoto")), 1)
+
     def test_non_member_is_blocked_with_join_button(self):
-        self.bot.handle(msg(7, "/start"))
+        self.bot.handle(msg(7, "/start")); self.lang(7); Fake.sent.clear(); self.bot.handle(msg(7, "/start"))
         m = self.calls("sendMessage"); self.assertEqual(len(m), 1)
         kb = m[0]["reply_markup"]["inline_keyboard"]
         self.assertEqual(kb[0][0]["url"], "https://t.me/yangiyil_tabrigi2027"); self.assertTrue(kb[1][0]["callback_data"].startswith("sub:"))
@@ -50,16 +62,18 @@ class GateAdminTests(unittest.TestCase):
         self.assertIsNotNone(self.svc._1("SELECT 1 FROM users WHERE tg_id=7"))    # user is still stored (broadcast reaches them)
 
     def test_every_command_and_button_is_gated(self):
+        self.bot.handle(msg(7, "/start")); self.lang(7)
         for t in ("/tabrik", "/menu", "/help", "/eslatma", "hello"):
             Fake.sent.clear(); self.bot.handle(msg(7, t)); self.assertIn("sub:", json.dumps(self.calls("sendMessage")[0]["reply_markup"]), t)
         Fake.sent.clear(); self.bot.handle(cb(7, "cf:new")); self.assertTrue(self.calls("answerCallbackQuery")[0]["show_alert"]); self.assertEqual(len(self.calls("sendMessage")), 1)
 
     def test_member_passes_and_check_button_continues_start_with_invite_code(self):
-        self.bot.handle(msg(7, "/start tree_AbC-123_x")); ask = self.calls("sendMessage")[0]["reply_markup"]["inline_keyboard"][1][0]["callback_data"]
+        self.bot.handle(msg(7, "/start tree_AbC-123_x")); self.assertIn("L:uz:AbC-123_x", json.dumps(self.calls("sendMessage")[0]["reply_markup"]))   # code travels through the language step
+        Fake.sent.clear(); self.lang(7, "AbC-123_x"); ask = self.calls("sendMessage")[0]["reply_markup"]["inline_keyboard"][1][0]["callback_data"]
         self.assertEqual(ask, "sub:AbC-123_x")
         Fake.sent.clear(); self.bot.handle(cb(7, ask)); self.assertTrue(self.calls("answerCallbackQuery")[0]["show_alert"]); self.assertEqual(self.calls("sendMessage"), [])   # still not subscribed
         Fake.members.add(7); Fake.sent.clear(); self.bot.handle(cb(7, ask))
-        pick = self.calls("sendMessage")[0]; self.assertIn("L:uz:AbC-123_x", json.dumps(pick["reply_markup"]))   # language step, code preserved
+        w = self.calls("sendMessage"); self.assertIn("tree=" if False else "code=AbC-123_x", json.dumps(self.calls("sendPhoto") + w))   # welcome + the friend's tree button
         Fake.sent.clear(); self.bot.handle(msg(7, "/menu")); self.assertNotIn("sub:", json.dumps(Fake.sent))
 
     def test_returning_user_goes_straight_to_welcome_after_check(self):
