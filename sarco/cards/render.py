@@ -177,7 +177,7 @@ TEMPLATES = {
 TEMPLATE_ORDER = list(TEMPLATES)
 
 def render_card(template: str, fmt: str, recipient: str, sender: str, message: str, year: int, seed: int = 7,
-                style: str | None = None, headline: str | None = None, footer: str = "") -> Image.Image:
+                style: str | None = None, headline: str | None = None, footer: str = "", strict: bool = False) -> Image.Image:
     if template not in TEMPLATES: raise ValueError("unknown template")
     W, H = FORMATS[fmt]; T = TEMPLATES[template]; rnd = random.Random(seed)
     img = _gradient(W, H, T["top"], T["bottom"]).convert("RGBA")
@@ -200,10 +200,15 @@ def render_card(template: str, fmt: str, recipient: str, sender: str, message: s
         y_div = y_n + (len(lines) - 1) * lh + size // 2 + int(W * .045)
         d.line((W // 2 - int(W * .12), y_div, W // 2 - 14, y_div), fill=acc, width=2); d.line((W // 2 + 14, y_div, W // 2 + int(W * .12), y_div), fill=acc, width=2)
         d.polygon([(W // 2, y_div - 8), (W // 2 + 8, y_div), (W // 2, y_div + 8), (W // 2 - 8, y_div)], fill=acc)
-        body = _fontf(bf, int(W * .043)); y = y_div + int(W * .075); y_max = H - pad - int(W * .16)
-        for ln in _wrap(d, message, body, W - 2 * pad - 90)[:9]:
+        y = y_div + int(W * .075); y_max = H - pad - int(W * .16); bs = int(W * .043)
+        while True:      # matn sig'masa shriftni kichraytiramiz (pastki chegara .03W); baribir sig'masa: strict=True xato beradi, aks holda oxiri kesiladi
+            body = _fontf(bf, bs); wrapped = _wrap(d, message, body, W - 2 * pad - 90); step = int(bs * 1.49)
+            if y + (len(wrapped) - 1) * step <= y_max or bs <= int(W * .03): break
+            bs -= 2
+        if strict and y + (len(wrapped) - 1) * step > y_max: raise ValueError("matn kartaga sig‘madi")
+        for ln in wrapped[:9]:
             if y > y_max: break
-            d.text((W // 2, y), ln, font=body, fill=T["sub"], anchor="mm"); y += int(W * .064)
+            d.text((W // 2, y), ln, font=body, fill=T["sub"], anchor="mm"); y += step
         if sender: d.text((W // 2, H - pad - int(W * .075)), sender, font=_fontf(tf, int(W * .042)), fill=T["ink"], anchor="mm")
     else:          # original layout (used by the Mini App)
         y_year, y_name, y_msg = H * (.34 if tall > 1.2 else .38), H * (.48 if tall > 1.2 else .53), H * (.58 if tall > 1.2 else .63)

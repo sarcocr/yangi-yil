@@ -8,6 +8,7 @@ from .cardflow import CardFlow
 from .remind import REM
 from .gate import Gate, G as GATE_T, DEFAULT_CHANNEL
 from .admin import Admin
+from .channel.manager import Manager
 log = logging.getLogger("sarco.bot")
 
 T = {
@@ -43,6 +44,7 @@ class Bot:
         self.flow = CardFlow(self)
         self.gate = Gate(self, os.environ.get("REQUIRED_CHANNEL", DEFAULT_CHANNEL))   # REQUIRED_CHANNEL= (empty) turns the forced subscription off
         self.admin = Admin(self)
+        self.mm = Manager(self)        # kanal avtoposti (AI Media Manager); MM_ENABLED=0 bilan o'chadi
 
     def api(self, method, **p):
         data = json.dumps(p).encode(); last = None
@@ -113,6 +115,7 @@ class Bot:
     def handle(self, upd):
         if "message" in upd: self.on_message(upd["message"])
         elif "callback_query" in upd: self.on_callback(upd["callback_query"])
+        elif "poll" in upd: self.mm.on_poll(upd["poll"])
 
     def _user(self, frm):
         return self.svc.login({"id": frm["id"], "first_name": frm.get("first_name", ""), "username": frm.get("username"), "language_code": frm.get("language_code")})
@@ -126,6 +129,7 @@ class Bot:
             return
         lang = u["lang"]; t = T[lang]
         if self.admin.on_message(m, u): return
+        if self.mm.on_message(m, u): return
         if text.startswith("/start") and not u["lang_chosen"]:     # 1-qadam: til tanlash (obunadan oldin)
             payload = text[6:].strip(); code = payload[5:45] if payload.startswith("tree_") else ""
             self.api("sendMessage", chat_id=chat, text=PICK_ALL, reply_markup=self.langs(code)); return
@@ -153,6 +157,7 @@ class Bot:
         elif text.startswith("/menu"): self.api("sendMessage", chat_id=chat, text=t["hello"].format(n=u["first_name"] or ""), reply_markup=self.menu(lang))
 
     def on_callback(self, c):
+        if c.get("data", "").startswith("mm:"): self.mm.on_callback(c); return    # kanal postidagi tugmalar: bosganni foydalanuvchi sifatida ro'yxatga olmaymiz
         u = self._user(c["from"]); chat = c["message"]["chat"]["id"]; d = c.get("data", ""); lang = u["lang"]
         if d.startswith("adm:"): self.admin.on_callback(c, u); return
         if d.startswith("sub:"): self.on_sub_check(c, u, chat, d[4:]); return
@@ -242,14 +247,15 @@ class Bot:
                 self.api("setMyCommands", commands=[{"command": a, "description": b} for a, b in cmds])
         except Exception: log.exception("setMyCommands failed")
         for a in self.svc.admins:    # /admin faqat adminlarning menyusida ko'rinadi
-            try: self.api("setMyCommands", commands=[{"command": "admin", "description": "Admin panel"}, {"command": "start", "description": "Boshlash"}, {"command": "tabrik", "description": "Tabrik yaratish"}, {"command": "menu", "description": "Menyu"}], scope={"type": "chat", "chat_id": a})
+            try: self.api("setMyCommands", commands=[{"command": "admin", "description": "Admin panel"}, {"command": "preview", "description": "Navbatdagi post"}, {"command": "plan", "description": "Kontent rejasi"}, {"command": "stats", "description": "Kanal statistikasi"}, {"command": "pause", "description": "Avtopostni to‘xtatish"}, {"command": "resume", "description": "Avtopostni davom ettirish"}, {"command": "auto", "description": "Avtomatik/tasdiqlash rejimi"}, {"command": "start", "description": "Boshlash"}, {"command": "tabrik", "description": "Tabrik yaratish"}, {"command": "menu", "description": "Menyu"}], scope={"type": "chat", "chat_id": a})
             except Exception: pass
         threading.Thread(target=self.reminder_loop, daemon=True).start()
+        threading.Thread(target=self.mm.loop, daemon=True).start()
         shards = [ThreadPoolExecutor(1) for _ in range(4)]   # same user -> same worker (order kept); different users run in parallel, so one slow card render never blocks others
         off = 0
         while not self.stop.is_set():
             try:
-                for upd in self.api("getUpdates", offset=off, timeout=25, allowed_updates=["message", "callback_query"]):
+                for upd in self.api("getUpdates", offset=off, timeout=25, allowed_updates=["message", "callback_query", "poll"]):
                     off = upd["update_id"] + 1
                     frm = (upd.get("message") or upd.get("callback_query") or {}).get("from") or {}
                     shards[int(frm.get("id", 0)) % len(shards)].submit(self._dispatch, upd)

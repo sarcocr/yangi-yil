@@ -14,7 +14,7 @@ class Admin:
         return self.bot.api("sendMessage", **p)
 
     def panel(self, chat):
-        self._send(chat, "🛠 <b>Admin panel</b>", parse_mode="HTML", kb=[[{"text": "📊 Statistika", "callback_data": "adm:stats"}], [{"text": "📣 Hammaga xabar yuborish", "callback_data": "adm:bc"}]])
+        self._send(chat, "🛠 <b>Admin panel</b>\n\nKanal avtoposti: /preview · /plan · /stats · /pause · /resume · /auto", parse_mode="HTML", kb=[[{"text": "📊 Statistika", "callback_data": "adm:stats"}], [{"text": "📣 Hammaga xabar yuborish", "callback_data": "adm:bc"}]])
 
     def stats_text(self):
         s = self.bot.svc.admin_overview()
