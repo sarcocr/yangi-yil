@@ -1,3 +1,4 @@
+import os; os.environ["REQUIRED_CHANNEL"] = ""   # old tests run without the forced-subscription gate (see test_gate_admin.py)
 import sys, pathlib, json, tempfile, threading, time, unittest, urllib.request, urllib.error, re
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
 from http.server import BaseHTTPRequestHandler, HTTPServer

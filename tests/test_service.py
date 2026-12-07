@@ -1,3 +1,4 @@
+import os; os.environ["REQUIRED_CHANNEL"] = ""   # old tests run without the forced-subscription gate (see test_gate_admin.py)
 import json, random, tempfile, threading, unittest, urllib.request, urllib.error
 from datetime import datetime, timezone, timedelta
 from pathlib import Path

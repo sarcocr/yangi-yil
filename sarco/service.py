@@ -29,6 +29,8 @@ class Service:
             self.db.execute("ALTER TABLE users ADD COLUMN lang_chosen INTEGER NOT NULL DEFAULT 0")
         if "remind" not in [r["name"] for r in self.db.execute("PRAGMA table_info(users)")]:
             self.db.execute("ALTER TABLE users ADD COLUMN remind INTEGER NOT NULL DEFAULT 1")  # daily reminders (separate from friend/reward notifications)
+        if "bot_blocked" not in [r["name"] for r in self.db.execute("PRAGMA table_info(users)")]:
+            self.db.execute("ALTER TABLE users ADD COLUMN bot_blocked INTEGER NOT NULL DEFAULT 0")  # user blocked the bot (set by broadcast); reset when they write again
         self.bank = json.load(open(questions_path, encoding="utf-8"))
         if len(self.bank) < N_Q: raise ValueError("question bank has fewer than 12 questions")
         self.admins = set(admin_ids); self.unlock_at = datetime.fromisoformat(unlock_at)
@@ -60,7 +62,7 @@ class Service:
                 lang = tg.get("language_code") if tg.get("language_code") in ("uz", "ru", "en") else "uz"
                 self.db.execute("INSERT INTO users(tg_id,username,first_name,lang,created_at) VALUES(?,?,?,?,?)", (tg["id"], tg.get("username"), tg.get("first_name", "")[:64], lang, iso(self.now())))
             else:
-                self.db.execute("UPDATE users SET username=?, first_name=? WHERE id=?", (tg.get("username"), tg.get("first_name", "")[:64], u["id"]))
+                self.db.execute("UPDATE users SET username=?, first_name=?, bot_blocked=0 WHERE id=?", (tg.get("username"), tg.get("first_name", "")[:64], u["id"]))
         return self._1("SELECT * FROM users WHERE tg_id=?", tg["id"])
 
     def settings(self, user, lang=None, notif=None):
@@ -236,6 +238,15 @@ class Service:
         self._admin(user)
         if not self.db.execute("UPDATE users SET blocked=? WHERE tg_id=?", (1 if blocked else 0, tg_id)).rowcount: raise ApiError(404, "not_found")
         self._audit(user["tg_id"], "block" if blocked else "unblock", str(tg_id)); return {"ok": True}
+    def admin_overview(self):
+        """Numbers for the in-bot admin panel (caller must already be checked as admin)."""
+        c = lambda sql, *a: self._1(sql, *a)["c"]; d = __import__("datetime").timedelta
+        return {"users": c("SELECT COUNT(*) c FROM users"), "reachable": len(self.broadcast_audience()), "bot_blocked": c("SELECT COUNT(*) c FROM users WHERE bot_blocked=1"),
+                "today": c("SELECT COUNT(*) c FROM users WHERE created_at>=?", iso(self.now() - d(days=1))), "week": c("SELECT COUNT(*) c FROM users WHERE created_at>=?", iso(self.now() - d(days=7))),
+                "trees": c("SELECT COUNT(*) c FROM trees"), "attempts": c("SELECT COUNT(*) c FROM attempts"), "wishes": c("SELECT COUNT(*) c FROM wishes WHERE deleted=0")}
+    def broadcast_audience(self):
+        return [r["tg_id"] for r in self._q("SELECT tg_id FROM users WHERE blocked=0 AND bot_blocked=0 ORDER BY id")]
+    def mark_bot_blocked(self, tg_id): self.db.execute("UPDATE users SET bot_blocked=1 WHERE tg_id=?", (tg_id,))
     # ---------- in-chat card builder drafts (one per user)
     def draft_get(self, user):
         r = self._1("SELECT step,data FROM card_drafts WHERE user_id=?", user["id"])

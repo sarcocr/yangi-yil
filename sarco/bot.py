@@ -6,6 +6,8 @@ from urllib.parse import quote
 from .timeutil import TASHKENT, new_year_unlock, now_utc
 from .cardflow import CardFlow
 from .remind import REM
+from .gate import Gate, G as GATE_T, DEFAULT_CHANNEL
+from .admin import Admin
 log = logging.getLogger("sarco.bot")
 
 T = {
@@ -39,6 +41,8 @@ class Bot:
         self.remind_hours = hours or [11, 16, 20]                     # Asia/Tashkent local hours, at most 3 a day
         self.remind_until = new_year_unlock(svc.unlock_at.year + 1) + timedelta(days=1)   # stop after New Year's day
         self.flow = CardFlow(self)
+        self.gate = Gate(self, os.environ.get("REQUIRED_CHANNEL", DEFAULT_CHANNEL))   # REQUIRED_CHANNEL= (empty) turns the forced subscription off
+        self.admin = Admin(self)
 
     def api(self, method, **p):
         data = json.dumps(p).encode(); last = None
@@ -121,10 +125,15 @@ class Bot:
             if getattr(e, "code", "") == "blocked": self.api("sendMessage", chat_id=chat, text=T["uz"]["blocked"])
             return
         lang = u["lang"]; t = T[lang]
+        if self.admin.on_message(m, u): return
+        if not self.gate.is_member(u["tg_id"]):      # majburiy obuna: kanalga a'zo bo'lmaguncha hech narsa ishlamaydi
+            code = text[6:].strip()[5:45] if text.startswith("/start") and text[6:].strip().startswith("tree_") else ""
+            self.gate.ask(chat, lang, code); return
         if not text.startswith("/"):
             self.flow.on_text(chat, u, text); return     # typed answers of the card builder (name / own wish / signature)
         if not text.startswith("/tabrik"): self.flow.reset_waiting(chat, u)
         if text.startswith("/tabrik"): self.flow.start(chat, u)
+        elif text.startswith("/admin") or text.startswith("/bekor"): pass
         elif text.startswith("/eslatma"):
             r = REM[lang]; on = not self.svc._1("SELECT remind FROM users WHERE id=?", u["id"])["remind"]
             self.svc.set_remind_by_tg(u["tg_id"], on); self.api("sendMessage", chat_id=chat, text=r["on_done"] if on else r["off_done"])
@@ -142,6 +151,10 @@ class Bot:
 
     def on_callback(self, c):
         u = self._user(c["from"]); chat = c["message"]["chat"]["id"]; d = c.get("data", ""); lang = u["lang"]
+        if d.startswith("adm:"): self.admin.on_callback(c, u); return
+        if d.startswith("sub:"): self.on_sub_check(c, u, chat, d[4:]); return
+        if not self.gate.is_member(u["tg_id"]):
+            self.api("answerCallbackQuery", callback_query_id=c["id"], text=GATE_T.get(lang, GATE_T["uz"])["no"], show_alert=True); self.gate.ask(chat, lang); return
         if d.startswith("cf:"): self.flow.on_callback(c, u); return
         if d == "rem:off":
             self.svc.set_remind_by_tg(u["tg_id"], False); self.api("answerCallbackQuery", callback_query_id=c["id"], text=REM[lang]["off_done"]); return
@@ -152,6 +165,18 @@ class Bot:
         self.api("answerCallbackQuery", callback_query_id=c["id"], text=T[lang]["soon"] if d == "soon" else None)
         if d == "lang": self.api("sendMessage", chat_id=chat, text=T[lang]["pick"], reply_markup=self.LANGS)
         elif d == "help": self.api("sendMessage", chat_id=chat, text=T[lang]["helptxt"])
+
+    def on_sub_check(self, c, u, chat, code):
+        """«✅ Obuna bo'ldim» tugmasi: haqiqatan a'zo bo'lsa — /start davom etadi (til tanlash yoki bosh menyu)."""
+        g = GATE_T.get(u["lang"], GATE_T["uz"])
+        if not self.gate.is_member(u["tg_id"], fresh=True):
+            self.api("answerCallbackQuery", callback_query_id=c["id"], text=g["no"], show_alert=True); return
+        self.api("answerCallbackQuery", callback_query_id=c["id"], text=g["ok"])
+        try: self.api("deleteMessage", chat_id=chat, message_id=c["message"]["message_id"])
+        except Exception: pass
+        code = code if code and len(code) <= 40 else ""
+        if not u["lang_chosen"]: self.api("sendMessage", chat_id=chat, text=PICK_ALL, reply_markup=self.langs(code))
+        else: self.welcome(chat, u, u["lang"], code)
 
     # ---------- notifications (outbox -> Telegram), retry on failure, blocked-bot safe
     def flush_outbox(self):
@@ -212,6 +237,9 @@ class Bot:
             for lc, cmds in (("", [("start", "Boshlash"), ("tabrik", "Tabrik yaratish"), ("menu", "Menyu"), ("eslatma", "Eslatmalarni yoqish/o‘chirish"), ("help", "Yordam")]),):
                 self.api("setMyCommands", commands=[{"command": a, "description": b} for a, b in cmds])
         except Exception: log.exception("setMyCommands failed")
+        for a in self.svc.admins:    # /admin faqat adminlarning menyusida ko'rinadi
+            try: self.api("setMyCommands", commands=[{"command": "admin", "description": "Admin panel"}, {"command": "start", "description": "Boshlash"}, {"command": "tabrik", "description": "Tabrik yaratish"}, {"command": "menu", "description": "Menyu"}], scope={"type": "chat", "chat_id": a})
+            except Exception: pass
         threading.Thread(target=self.reminder_loop, daemon=True).start()
         shards = [ThreadPoolExecutor(1) for _ in range(4)]   # same user -> same worker (order kept); different users run in parallel, so one slow card render never blocks others
         off = 0
