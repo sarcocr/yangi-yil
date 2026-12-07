@@ -27,6 +27,8 @@ class Service:
             self.db.execute("ALTER TABLE users ADD COLUMN region TEXT")
         if "lang_chosen" not in [r["name"] for r in self.db.execute("PRAGMA table_info(users)")]:
             self.db.execute("ALTER TABLE users ADD COLUMN lang_chosen INTEGER NOT NULL DEFAULT 0")
+        if "remind" not in [r["name"] for r in self.db.execute("PRAGMA table_info(users)")]:
+            self.db.execute("ALTER TABLE users ADD COLUMN remind INTEGER NOT NULL DEFAULT 1")  # daily reminders (separate from friend/reward notifications)
         self.bank = json.load(open(questions_path, encoding="utf-8"))
         if len(self.bank) < N_Q: raise ValueError("question bank has fewer than 12 questions")
         self.admins = set(admin_ids); self.unlock_at = datetime.fromisoformat(unlock_at)
@@ -234,6 +236,30 @@ class Service:
         self._admin(user)
         if not self.db.execute("UPDATE users SET blocked=? WHERE tg_id=?", (1 if blocked else 0, tg_id)).rowcount: raise ApiError(404, "not_found")
         self._audit(user["tg_id"], "block" if blocked else "unblock", str(tg_id)); return {"ok": True}
+    # ---------- in-chat card builder drafts (one per user)
+    def draft_get(self, user):
+        r = self._1("SELECT step,data FROM card_drafts WHERE user_id=?", user["id"])
+        return {"step": r["step"], **json.loads(r["data"])} if r else None
+    def draft_set(self, user, draft):
+        d = {k: v for k, v in draft.items() if k != "step"}
+        self.db.execute("INSERT INTO card_drafts(user_id,step,data,updated_at) VALUES(?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET step=excluded.step,data=excluded.data,updated_at=excluded.updated_at",
+                        (user["id"], draft["step"], json.dumps(d, ensure_ascii=False), iso(self.now())))
+    def draft_clear(self, user): self.db.execute("DELETE FROM card_drafts WHERE user_id=?", (user["id"],))
+
+    # ---------- reminders (up to 3 a day; at most once per user/day/slot)
+    def reminder_batch(self, day, slot, limit=200, min_age_hours=1):
+        """Users who still have to get today's reminder `slot`. The slot is recorded BEFORE sending, so a crash/restart can never double-send."""
+        cutoff = iso(self.now() - __import__("datetime").timedelta(hours=min_age_hours)); out = []
+        with self._tx():
+            rows = self._q("SELECT u.id,u.tg_id,u.lang,u.first_name FROM users u WHERE u.blocked=0 AND u.remind=1 AND u.created_at<=? AND NOT EXISTS (SELECT 1 FROM reminder_log r WHERE r.user_id=u.id AND r.day=? AND r.slot=?) ORDER BY u.id LIMIT ?", cutoff, day, slot, limit)
+            for r in rows:
+                self.db.execute("INSERT OR IGNORE INTO reminder_log(user_id,day,slot,sent_at) VALUES(?,?,?,?)", (r["id"], day, slot, iso(self.now())))
+                t = self._tree_of(r["id"])
+                friends = self._1("SELECT COUNT(*) c FROM attempts WHERE tree_id=?", t["id"])["c"] if t else 0
+                out.append({"tg_id": r["tg_id"], "lang": r["lang"], "name": r["first_name"] or "", "friends": friends, "code": t["invite_code"] if t and t["answers_set"] else ""})
+        return out
+    def set_remind_by_tg(self, tg_id, on): self.db.execute("UPDATE users SET remind=? WHERE tg_id=?", (1 if on else 0, tg_id))
+
     def outbox(self, limit=50):
         return [dict(r) for r in self._q("SELECT n.id,n.kind,n.payload,u.tg_id FROM notifications n JOIN users u ON u.id=n.user_id WHERE n.sent_at IS NULL ORDER BY n.id LIMIT ?", limit)]
     def mark_sent(self, nid): self.db.execute("UPDATE notifications SET sent_at=? WHERE id=?", (iso(self.now()), nid))

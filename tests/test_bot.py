@@ -41,7 +41,7 @@ class BotTests(unittest.TestCase):
         self.pick("ru"); p = self.photos()[0]
         self.assertTrue(p["photo"].endswith("/welcome.jpg")); self.assertIn("Добро пожаловать", p["caption"])
         urls = [b["web_app"]["url"] for row in p["reply_markup"]["inline_keyboard"] for b in row if "web_app" in b]
-        self.assertEqual(len(urls), 6); self.assertTrue(all(u.startswith("https://my-app.up.railway.app/") for u in urls))
+        self.assertEqual(len(urls), 5)  # the card button is a callback now (in-chat builder); self.assertTrue(all(u.startswith("https://my-app.up.railway.app/") for u in urls))
         self.assertEqual(self.svc._1("SELECT lang, lang_chosen FROM users WHERE tg_id=7")["lang"], "ru")
     def test_returning_user_gets_photo_without_language_question(self):
         self.bot.handle(upd("/start")); self.pick("uz"); Fake.sent.clear(); self.bot.handle(upd("/start"))

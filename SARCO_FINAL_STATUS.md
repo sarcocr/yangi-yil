@@ -25,3 +25,7 @@ Browser e2e (e2e.py, headless Chromium, real server): create tree, owner 12 answ
 | Premium visual QA / custom illustrations | PARTIAL | SVG tree only |
 
 | Card -> user's Telegram chat + 'Share with a friend' button (t.me/share) | PASS (fake Telegram API) | tests/test_share.py; real Telegram untested |
+| In-chat greeting card builder (/tabrik, menu button): name -> who -> 12-design grid -> 5 wishes/own/signature -> 3 text styles -> card + Send/Edit/New/Download | PASS (fake Telegram API) | tests/test_cardflow.py (14); real Telegram untested |
+| Reminders: 3 a day (11:00/16:00/20:00 Tashkent), once per user/slot, opt-out (/eslatma, button), blocked users auto-stopped, stop after 2 Jan | PASS (fake Telegram API) | tests/test_remind.py (8); /remtest (admin) previews them in real Telegram |
+| Updates handled in 4 per-user ordered workers (a slow card render does not block others) | PASS (smoke) | run() loop check |
+| Premium tiers / animated cards (video) | NOT IMPLEMENTED | all 12 designs are free, cards are still images |

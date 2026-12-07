@@ -1,12 +1,18 @@
 """Telegram bot (long polling, stdlib only). Talks to the same Service/DB as the Mini App."""
-import json, logging, threading, time, urllib.request, urllib.error
+import json, logging, os, threading, time, urllib.request, urllib.error
+from concurrent.futures import ThreadPoolExecutor
+from datetime import timedelta
+from urllib.parse import quote
+from .timeutil import TASHKENT, new_year_unlock, now_utc
+from .cardflow import CardFlow
+from .remind import REM
 log = logging.getLogger("sarco.bot")
 
 T = {
  "uz": {"hello": "🎄 SARCO’ga xush kelibsiz, {n}!\nArchangizni yarating, do‘stlaringizni o‘yinga taklif qiling va Yangi yil mo‘jizasini kuting.", "pick": "Tilni tanlang:",
         "tree": "🎄 Mening archam", "game": "🎮 Do‘stlar bilan o‘yin", "card": "🎁 Tabrik yaratish", "wish": "💌 Tilaklar qutisi", "res": "📊 Natijalarim", "me": "👤 Profilim",
         "lang": "🌐 Til", "help": "ℹ️ Yordam", "open": "🎄 Archani ochish", "share": "📤 Do‘stga ulashish", "invited": "🎁 Do‘stingiz sizni o‘yinga taklif qildi! Tugmani bosib 12 ta savolga javob bering.",
-        "helptxt": "SARCO: archa yarating, havolani do‘stlarga yuboring, ular sizni qanchalik bilishini ko‘ring. Menyu tugmalari Mini App’ni ochadi.",
+        "helptxt": "SARCO: archa yarating, havolani do‘stlarga yuboring, ular sizni qanchalik bilishini ko‘ring. Tabrik yaratish — shu chatning o‘zida (/tabrik). Qolgan menyu tugmalari Mini App’ni ochadi.",
         "n_friend": "✅ {f} o‘yinni tugatdi: {s}/12", "n_reward": "🎁 Archangiz yangi bezak oldi!", "soon": "Tez orada", "saved": "Til saqlandi ✅", "blocked": "Hisobingiz bloklangan."},
  "ru": {"hello": "🎄 Добро пожаловать в SARCO, {n}!\nСоздайте ёлку, пригласите друзей в игру и ждите новогоднее чудо.", "pick": "Выберите язык:",
         "tree": "🎄 Моя ёлка", "game": "🎮 Игра с друзьями", "card": "🎁 Создать открытку", "wish": "💌 Ящик желаний", "res": "📊 Мои результаты", "me": "👤 Профиль",
@@ -27,6 +33,12 @@ class Bot:
         w = (webapp_url or "").strip().rstrip("/")
         self.web = w if w.startswith("https://") or w.startswith("http://") else ("https://" + w if w else "")
         self.stop = threading.Event(); self.photo_id = None
+        self.cards = None            # CardStore (set by the HTTP server): public, expiring copies of cards for Telegram's share dialog
+        self.username = ""; self.clock = now_utc
+        hours = [int(x) for x in os.environ.get("REMIND_HOURS", "11,16,20").replace(";", ",").split(",") if x.strip().isdigit() and 0 <= int(x) <= 23][:3]
+        self.remind_hours = hours or [11, 16, 20]                     # Asia/Tashkent local hours, at most 3 a day
+        self.remind_until = new_year_unlock(svc.unlock_at.year + 1) + timedelta(days=1)   # stop after New Year's day
+        self.flow = CardFlow(self)
 
     def api(self, method, **p):
         data = json.dumps(p).encode(); last = None
@@ -39,15 +51,29 @@ class Bot:
             except (urllib.error.URLError, ConnectionError, TimeoutError) as e:
                 last = e; log.warning("telegram %s network error (try %s/3): %s", method, attempt + 1, e); time.sleep(1 + attempt)
         raise last
-    def send_photo(self, chat_id, png: bytes, caption="", reply_markup=None):
-        """Upload a PNG to a chat (multipart/form-data, stdlib only)."""
+    def send_media(self, method, field, chat_id, data: bytes, filename, ctype, caption="", reply_markup=None, parse_mode=""):
+        """Upload a photo/document to a chat (multipart/form-data, stdlib only)."""
         import uuid; bd = uuid.uuid4().hex; parts = []
-        for k, v in (("chat_id", str(chat_id)), ("caption", caption[:1000]), ("reply_markup", json.dumps(reply_markup) if reply_markup else "")):
+        for k, v in (("chat_id", str(chat_id)), ("caption", caption[:1000]), ("parse_mode", parse_mode), ("reply_markup", json.dumps(reply_markup) if reply_markup else "")):
             if v: parts.append(f'--{bd}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n'.encode())
-        parts.append(f'--{bd}\r\nContent-Disposition: form-data; name="photo"; filename="tabrik.png"\r\nContent-Type: image/png\r\n\r\n'.encode() + png + b"\r\n")
+        parts.append(f'--{bd}\r\nContent-Disposition: form-data; name="{field}"; filename="{filename}"\r\nContent-Type: {ctype}\r\n\r\n'.encode() + data + b"\r\n")
         parts.append(f"--{bd}--\r\n".encode())
-        req = urllib.request.Request(f"{self.base}/bot{self.token}/sendPhoto", data=b"".join(parts), headers={"Content-Type": f"multipart/form-data; boundary={bd}"})
-        with urllib.request.urlopen(req, timeout=60) as r: return json.loads(r.read())["result"]
+        req = urllib.request.Request(f"{self.base}/bot{self.token}/{method}", data=b"".join(parts), headers={"Content-Type": f"multipart/form-data; boundary={bd}"})
+        try:
+            with urllib.request.urlopen(req, timeout=60) as r: return json.loads(r.read())["result"]
+        except urllib.error.HTTPError as e:
+            log.error("telegram %s -> HTTP %s %s", method, e.code, e.read()[:200]); raise
+
+    def send_photo(self, chat_id, png: bytes, caption="", reply_markup=None):
+        return self.send_media("sendPhoto", "photo", chat_id, png, "tabrik.png", "image/png", caption, reply_markup)
+
+    def get_username(self):
+        """Bot's @username (cached); '' when it cannot be determined."""
+        if not self.username:
+            try:
+                me = self.api("getMe"); self.username = me.get("username", "") if isinstance(me, dict) else ""
+            except Exception: pass
+        return self.username
 
     def share_markup(self, lang, image_url, text=""):
         from urllib.parse import quote
@@ -57,7 +83,7 @@ class Bot:
     def menu(self, lang, code=None):
         t = T[lang]; w = lambda text, path: {"text": text, "web_app": {"url": f"{self.web}/{path}"}}
         if not self.web.startswith("https://"): w = lambda text, path: {"text": text, "callback_data": "soon"}  # Telegram requires https for web_app
-        return {"inline_keyboard": [[w(t["tree"], "#tree")], [w(t["game"], "#game"), w(t["card"], "#tabrik")], [w(t["wish"], "#wish"), w(t["res"], "#res")],
+        return {"inline_keyboard": [[w(t["tree"], "#tree")], [w(t["game"], "#game"), {"text": t["card"], "callback_data": "cf:new"}], [w(t["wish"], "#wish"), w(t["res"], "#res")],
                 [w(t["me"], "#me"), {"text": t["lang"], "callback_data": "lang"}], [{"text": t["help"], "callback_data": "help"}]]}
     @property
     def LANGS(self): return self.langs()
@@ -95,7 +121,17 @@ class Bot:
             if getattr(e, "code", "") == "blocked": self.api("sendMessage", chat_id=chat, text=T["uz"]["blocked"])
             return
         lang = u["lang"]; t = T[lang]
-        if text.startswith("/start"):
+        if not text.startswith("/"):
+            self.flow.on_text(chat, u, text); return     # typed answers of the card builder (name / own wish / signature)
+        if not text.startswith("/tabrik"): self.flow.reset_waiting(chat, u)
+        if text.startswith("/tabrik"): self.flow.start(chat, u)
+        elif text.startswith("/eslatma"):
+            r = REM[lang]; on = not self.svc._1("SELECT remind FROM users WHERE id=?", u["id"])["remind"]
+            self.svc.set_remind_by_tg(u["tg_id"], on); self.api("sendMessage", chat_id=chat, text=r["on_done"] if on else r["off_done"])
+        elif text.startswith("/remtest") and u["tg_id"] in self.svc.admins:   # admin only: preview all 3 reminders in your own chat
+            tr = self.svc._tree_of(u["id"]); n = self.svc._1("SELECT COUNT(*) c FROM attempts WHERE tree_id=?", tr["id"])["c"] if tr else 0
+            for slot in range(3): self._send_reminder({"tg_id": u["tg_id"], "lang": lang, "friends": (0 if slot != 1 else n), "code": tr["invite_code"] if tr and tr["answers_set"] else ""}, slot)
+        elif text.startswith("/start"):
             payload = text[6:].strip(); code = payload[5:45] if payload.startswith("tree_") else ""
             if not u["lang_chosen"]:  # step 1: language first, then the welcome screen (invite code travels in the button)
                 self.api("sendMessage", chat_id=chat, text=PICK_ALL, reply_markup=self.langs(code)); return
@@ -106,6 +142,9 @@ class Bot:
 
     def on_callback(self, c):
         u = self._user(c["from"]); chat = c["message"]["chat"]["id"]; d = c.get("data", ""); lang = u["lang"]
+        if d.startswith("cf:"): self.flow.on_callback(c, u); return
+        if d == "rem:off":
+            self.svc.set_remind_by_tg(u["tg_id"], False); self.api("answerCallbackQuery", callback_query_id=c["id"], text=REM[lang]["off_done"]); return
         if d.startswith("L:") and d[2:4] in T:
             self.svc.settings(u, lang=d[2:4]); lang = d[2:4]; code = d[5:45] if d[4:5] == ":" else ""
             self.api("answerCallbackQuery", callback_query_id=c["id"], text=T[lang]["saved"])
@@ -124,16 +163,64 @@ class Bot:
                 if e.code in (400, 403): self.svc.mark_sent(n["id"])  # user blocked the bot / chat gone: do not retry forever
             except Exception: log.exception("outbox send failed; will retry")
 
+    # ---------- reminders: up to 3 a day, each user at most once per slot (recorded before sending)
+    def _web_btn(self, text, path):
+        return {"text": text, "web_app": {"url": f"{self.web}/{path}"}} if self.web.startswith("https://") else {"text": text, "callback_data": "soon"}
+
+    def _send_reminder(self, r, slot):
+        lang = r["lang"] if r["lang"] in REM else "uz"; x = REM[lang]; un = self.get_username(); code = r.get("code") or ""
+        share = f"https://t.me/share/url?url={quote(f'https://t.me/{un}?start=tree_{code}', safe='')}&text={quote(x['invite'], safe='')}" if (un and code) else ""
+        off = [{"text": x["off"], "callback_data": "rem:off"}]
+        if slot == 0: text, rows = x["r1"], [[self._web_btn(x["r1_btn"], "#tree")]]
+        elif slot == 1:
+            text = x["r2"] if not r.get("friends") else x["r2b"].format(n=r["friends"])
+            rows = [[{"text": x["r2_btn"], "url": share}] if share else [self._web_btn(x["r2_btn"], "#tree")]]
+        else: text, rows = x["r3"], [[{"text": x["r3_btn"], "callback_data": "cf:new"}]]
+        try: self.api("sendMessage", chat_id=r["tg_id"], text=text, reply_markup={"inline_keyboard": rows + [off]})
+        except urllib.error.HTTPError as e:
+            if e.code in (400, 403): self.svc.set_remind_by_tg(r["tg_id"], False)   # blocked the bot / chat gone: stop for good
+        except Exception: log.exception("reminder send failed")
+
+    def reminder_tick(self):
+        """Sends the current slot's reminder to everyone who has not got it today. Returns the number sent."""
+        now = self.clock().astimezone(TASHKENT)
+        if now >= self.remind_until: return 0
+        day = now.strftime("%Y-%m-%d"); sent = 0
+        for slot, hour in enumerate(self.remind_hours):
+            if hour <= now.hour < hour + 3:      # 3-hour window: a late restart never wakes people up at night
+                while not self.stop.is_set():
+                    batch = self.svc.reminder_batch(day, slot, limit=100)
+                    if not batch: break
+                    for r in batch: self._send_reminder(r, slot); sent += 1; time.sleep(0.04)   # ~25 msg/s, under Telegram's 30/s limit
+                break
+        return sent
+
+    def reminder_loop(self):
+        while not self.stop.is_set():
+            try: self.reminder_tick()
+            except Exception: log.exception("reminder tick failed")
+            self.stop.wait(30)
+
+    def _dispatch(self, upd):
+        try: self.handle(upd)
+        except Exception: log.exception("update failed")
+
     def run(self):
         try: self.api("deleteWebhook")
         except Exception: log.exception("deleteWebhook failed")
+        try:
+            for lc, cmds in (("", [("start", "Boshlash"), ("tabrik", "Tabrik yaratish"), ("menu", "Menyu"), ("eslatma", "Eslatmalarni yoqish/o‘chirish"), ("help", "Yordam")]),):
+                self.api("setMyCommands", commands=[{"command": a, "description": b} for a, b in cmds])
+        except Exception: log.exception("setMyCommands failed")
+        threading.Thread(target=self.reminder_loop, daemon=True).start()
+        shards = [ThreadPoolExecutor(1) for _ in range(4)]   # same user -> same worker (order kept); different users run in parallel, so one slow card render never blocks others
         off = 0
         while not self.stop.is_set():
             try:
                 for upd in self.api("getUpdates", offset=off, timeout=25, allowed_updates=["message", "callback_query"]):
                     off = upd["update_id"] + 1
-                    try: self.handle(upd)
-                    except Exception: log.exception("update failed")
+                    frm = (upd.get("message") or upd.get("callback_query") or {}).get("from") or {}
+                    shards[int(frm.get("id", 0)) % len(shards)].submit(self._dispatch, upd)
                 self.flush_outbox(); self.fails = 0
             except urllib.error.HTTPError as e:
                 log.error("getUpdates HTTP %s (409 = another instance uses this token)", e.code); time.sleep(5)

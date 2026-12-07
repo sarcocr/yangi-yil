@@ -37,6 +37,7 @@ class CardStore:
 
 def make_server(svc: Service, bot_token, static_dir, host="127.0.0.1", port=8000, dev_auth=False, rate=60, bot_username="", bot=None, public_url="", card_dir=None):
     lim = Limiter(rate); static = Path(static_dir).resolve(); cards = CardStore(card_dir); public_url = (public_url or "").strip(); public_url = public_url if (not public_url or public_url.startswith("http")) else "https://" + public_url
+    if bot is not None: bot.cards = cards
     R = []
     def route(method, pat):
         def d(f): R.append((method, re.compile("^" + pat + "$"), f)); return f

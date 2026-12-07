@@ -144,11 +144,12 @@ class HttpTests(unittest.TestCase):
         self.assertIsNone(self.call("GET", "/api/me", init=i)[1]["region"])           # first visit: not chosen yet
         self.assertEqual(self.call("POST", "/api/region", {"region": "tashkent_city"}, init=i)[0], 200)
         self.assertEqual(self.call("GET", "/api/me", init=i)[1]["region"], "tashkent_city")  # never asked again
-    def test_bot_menu_card_opens_real_greeting_page(self):
+    def test_bot_menu_card_button_starts_in_chat_builder(self):
         from sarco.bot import Bot
         kb = Bot("1:x", self.svc, "https://example.com").menu("uz")["inline_keyboard"]
         urls = [b["web_app"]["url"] for row in kb for b in row if "web_app" in b]
-        self.assertIn("https://example.com/#tabrik", urls); self.assertNotIn("https://example.com/#card", urls)
+        cbs = [b["callback_data"] for row in kb for b in row if "callback_data" in b]
+        self.assertNotIn("https://example.com/#tabrik", urls); self.assertIn("cf:new", cbs)   # card is made inside the chat, not in the Mini App
     def test_auth_required_and_forged_rejected(self):
         self.assertEqual(self.call("GET", "/api/me")[0], 401)
         self.assertEqual(self.call("GET", "/api/me", init=self.init(1, token="999:OTHER"))[0], 401)

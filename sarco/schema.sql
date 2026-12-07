@@ -22,3 +22,6 @@ CREATE INDEX IF NOT EXISTS ix_attempts_tree ON attempts(tree_id, score DESC);
 CREATE INDEX IF NOT EXISTS ix_wishes_owner ON wishes(owner_id);
 CREATE TABLE IF NOT EXISTS gifts(id INTEGER PRIMARY KEY, tree_id INTEGER NOT NULL REFERENCES trees(id), from_id INTEGER NOT NULL REFERENCES users(id),
   kind TEXT NOT NULL, created_at TEXT NOT NULL, UNIQUE(tree_id,from_id,kind));
+
+CREATE TABLE IF NOT EXISTS card_drafts(user_id INTEGER PRIMARY KEY REFERENCES users(id), step TEXT NOT NULL, data TEXT NOT NULL, updated_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS reminder_log(user_id INTEGER NOT NULL REFERENCES users(id), day TEXT NOT NULL, slot INTEGER NOT NULL, sent_at TEXT NOT NULL, PRIMARY KEY(user_id, day, slot));
