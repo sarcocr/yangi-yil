@@ -1,5 +1,5 @@
 """Telegram bot (long polling, stdlib only). Talks to the same Service/DB as the Mini App."""
-import json, logging, os, threading, time, urllib.request, urllib.error
+import json, logging, os, re, threading, time, urllib.request, urllib.error
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from urllib.parse import quote
@@ -8,22 +8,23 @@ from .cardflow import CardFlow
 from .remind import REM
 from .gate import Gate, G as GATE_T, DEFAULT_CHANNEL
 from .admin import Admin
+from .boxtext import bx
 from .channel.manager import Manager
 log = logging.getLogger("sarco.bot")
 
 T = {
  "uz": {"hello": "🎄 SARCO’ga xush kelibsiz, {n}!\nArchangizni yarating, do‘stlaringizni o‘yinga taklif qiling va Yangi yil mo‘jizasini kuting.", "pick": "Tilni tanlang:",
-        "tree": "🎄 Mening archam", "game": "🎮 Do‘stlar bilan o‘yin", "card": "🎁 Tabrik yaratish", "wish": "💌 Tilaklar qutisi", "res": "📊 Natijalarim", "me": "👤 Profilim",
+        "tree": "🎄 Mening archam", "game": "🎮 Do‘stlar bilan o‘yin", "card": "🎁 Tabrik yaratish", "wish": "📬 Yangi yil qutisi", "res": "📊 Natijalarim", "me": "👤 Profilim",
         "lang": "🌐 Til", "help": "ℹ️ Yordam", "open": "🎄 Archani ochish", "share": "📤 Do‘stga ulashish", "invited": "🎁 Do‘stingiz sizni o‘yinga taklif qildi! Tugmani bosib 12 ta savolga javob bering.",
         "helptxt": "SARCO: archa yarating, havolani do‘stlarga yuboring, ular sizni qanchalik bilishini ko‘ring. Tabrik yaratish — shu chatning o‘zida (/tabrik). Qolgan menyu tugmalari Mini App’ni ochadi.",
         "n_friend": "✅ {f} o‘yinni tugatdi: {s}/12", "n_reward": "🎁 Archangiz yangi bezak oldi!", "soon": "Tez orada", "saved": "Til saqlandi ✅", "blocked": "Hisobingiz bloklangan."},
  "ru": {"hello": "🎄 Добро пожаловать в SARCO, {n}!\nСоздайте ёлку, пригласите друзей в игру и ждите новогоднее чудо.", "pick": "Выберите язык:",
-        "tree": "🎄 Моя ёлка", "game": "🎮 Игра с друзьями", "card": "🎁 Создать открытку", "wish": "💌 Ящик желаний", "res": "📊 Мои результаты", "me": "👤 Профиль",
+        "tree": "🎄 Моя ёлка", "game": "🎮 Игра с друзьями", "card": "🎁 Создать открытку", "wish": "📬 Новогодний ящик", "res": "📊 Мои результаты", "me": "👤 Профиль",
         "lang": "🌐 Язык", "help": "ℹ️ Помощь", "open": "🎄 Открыть ёлку", "share": "📤 Поделиться с другом", "invited": "🎁 Друг приглашает вас в игру! Нажмите кнопку и ответьте на 12 вопросов.",
         "helptxt": "SARCO: создайте ёлку, отправьте ссылку друзьям и узнайте, как хорошо они вас знают. Кнопки меню открывают Mini App.",
         "n_friend": "✅ {f} завершил(а) игру: {s}/12", "n_reward": "🎁 Ваша ёлка получила новое украшение!", "soon": "Скоро", "saved": "Язык сохранён ✅", "blocked": "Ваш аккаунт заблокирован."},
  "en": {"hello": "🎄 Welcome to SARCO, {n}!\nGrow your tree, invite friends to play and wait for the New Year magic.", "pick": "Choose your language:",
-        "tree": "🎄 My tree", "game": "🎮 Play with friends", "card": "🎁 Make a card", "wish": "💌 Wish box", "res": "📊 My results", "me": "👤 Profile",
+        "tree": "🎄 My tree", "game": "🎮 Play with friends", "card": "🎁 Make a card", "wish": "📬 New Year box", "res": "📊 My results", "me": "👤 Profile",
         "lang": "🌐 Language", "help": "ℹ️ Help", "open": "🎄 Open tree", "share": "📤 Share with a friend", "invited": "🎁 A friend invited you to play! Tap the button and answer 12 questions.",
         "helptxt": "SARCO: grow a tree, send the link to friends and see how well they know you. Menu buttons open the Mini App.",
         "n_friend": "✅ {f} finished the game: {s}/12", "n_reward": "🎁 Your tree got a new ornament!", "soon": "Coming soon", "saved": "Language saved ✅", "blocked": "Your account is blocked."}}
@@ -73,6 +74,13 @@ class Bot:
     def send_photo(self, chat_id, png: bytes, caption="", reply_markup=None):
         return self.send_media("sendPhoto", "photo", chat_id, png, "tabrik.png", "image/png", caption, reply_markup)
 
+    def prepare_inline_photo(self, tg_id, photo_url, caption, markup):
+        """Mini App'dagi WebApp.shareMessage(id) uchun tayyor xabar: odam istagan chatni tanlaydi, xabar «orqali @bot» belgisi bilan boradi."""
+        import secrets
+        r = self.api("savePreparedInlineMessage", user_id=tg_id, allow_user_chats=True, allow_bot_chats=True, allow_group_chats=True, allow_channel_chats=True,
+                     result={"type": "photo", "id": secrets.token_hex(8), "photo_url": photo_url, "thumbnail_url": photo_url, "photo_width": 1080, "photo_height": 1200, "title": "Yangi yil qutisi", "caption": caption, "parse_mode": "HTML", "reply_markup": markup})
+        return r.get("id") if isinstance(r, dict) else None
+
     def get_username(self):
         """Bot's @username (cached); '' when it cannot be determined."""
         if not self.username:
@@ -89,7 +97,7 @@ class Bot:
     def menu(self, lang, code=None):
         t = T[lang]; w = lambda text, path: {"text": text, "web_app": {"url": f"{self.web}/{path}"}}
         if not self.web.startswith("https://"): w = lambda text, path: {"text": text, "callback_data": "soon"}  # Telegram requires https for web_app
-        return {"inline_keyboard": [[w(t["tree"], "#tree")], [w(t["game"], "#game"), {"text": t["card"], "callback_data": "cf:new"}], [w(t["wish"], "#wish"), w(t["res"], "#res")],
+        return {"inline_keyboard": [[w(t["tree"], "#tree")], [w(t["game"], "#game"), {"text": t["card"], "callback_data": "cf:new"}], [w(t["wish"], "#box"), w(t["res"], "#res")],
                 [w(t["me"], "#me"), {"text": t["lang"], "callback_data": "lang"}], [{"text": t["help"], "callback_data": "help"}]]}
     @property
     def LANGS(self): return self.langs()
@@ -97,6 +105,25 @@ class Bot:
     def langs(self, code=""):
         suf = ":" + code if code else ""
         return {"inline_keyboard": [[{"text": "🇺🇿 O‘zbekcha", "callback_data": "L:uz" + suf}, {"text": "🇷🇺 Русский", "callback_data": "L:ru" + suf}, {"text": "🇬🇧 English", "callback_data": "L:en" + suf}]]}
+
+    @staticmethod
+    def pcode(payload):
+        """/start yuklamasi -> havola kodi: archa kodi (oddiy), quti kodi («box_…») yoki «mybox»."""
+        p = (payload or "").strip()
+        if p.startswith("tree_") and re.fullmatch(r"[\w-]{1,40}", p[5:45]): return p[5:45]
+        if p.startswith("box_") and re.fullmatch(r"box_[\w-]{12}", p[:16]): return p[:16]
+        return "mybox" if p == "mybox" else ""
+
+    def box_intro(self, chat, u, lang, code):
+        """Quti havolasi bilan kirgan odamga: kimning qutisi ekani va «Maktub yozish» tugmasi (Mini App ichida)."""
+        t = bx(lang)
+        if code == "mybox":
+            self.api("sendMessage", chat_id=chat, text=t["m_intro"], reply_markup={"inline_keyboard": [[self._web_btn(t["m_btn"], "#box")]]}); return
+        o = self.svc._1("SELECT id, first_name FROM users WHERE box_code=? AND blocked=0", code)
+        if not o: return
+        if o["id"] == u["id"]: self.api("sendMessage", chat_id=chat, text=t["w_self"], reply_markup={"inline_keyboard": [[self._web_btn(t["m_btn"], "#box")]]}); return
+        if not self.svc.box_locked(): self.api("sendMessage", chat_id=chat, text=t["w_open"]); return
+        self.api("sendMessage", chat_id=chat, text=t["w_intro"].format(n=o["first_name"] or ""), reply_markup={"inline_keyboard": [[self._web_btn(t["w_btn"], f"?box={code}")]]})
 
     def welcome(self, chat, u, lang, code=""):
         """Banner photo + greeting + menu; then, for a friend's link, the button that opens that tree."""
@@ -108,7 +135,9 @@ class Bot:
                 sent = True
             except Exception: log.exception("sendPhoto failed; falling back to text")
         if not sent: self.api("sendMessage", chat_id=chat, text=text, reply_markup=kb)
-        if code and self.web.startswith("https://"):
+        if code == "mybox" or code.startswith("box_"):
+            if self.web.startswith("https://"): self.box_intro(chat, u, lang, code)
+        elif code and self.web.startswith("https://"):
             self.api("sendMessage", chat_id=chat, text=t["invited"], reply_markup={"inline_keyboard": [[{"text": t["open"], "web_app": {"url": f"{self.web}/?code={code}"}}]]})
 
     # ---------- updates
@@ -131,10 +160,10 @@ class Bot:
         if self.admin.on_message(m, u): return
         if self.mm.on_message(m, u): return
         if text.startswith("/start") and not u["lang_chosen"]:     # 1-qadam: til tanlash (obunadan oldin)
-            payload = text[6:].strip(); code = payload[5:45] if payload.startswith("tree_") else ""
+            code = self.pcode(text[6:])
             self.api("sendMessage", chat_id=chat, text=PICK_ALL, reply_markup=self.langs(code)); return
         if not self.gate.is_member(u["tg_id"]):      # 2-qadam: majburiy obuna: kanalga a'zo bo'lmaguncha hech narsa ishlamaydi
-            code = text[6:].strip()[5:45] if text.startswith("/start") and text[6:].strip().startswith("tree_") else ""
+            code = self.pcode(text[6:]) if text.startswith("/start") else ""
             self.gate.ask(chat, lang, code); return
         if not text.startswith("/"):
             self.flow.on_text(chat, u, text); return     # typed answers of the card builder (name / own wish / signature)
@@ -148,7 +177,7 @@ class Bot:
             tr = self.svc._tree_of(u["id"]); n = self.svc._1("SELECT COUNT(*) c FROM attempts WHERE tree_id=?", tr["id"])["c"] if tr else 0
             for slot in range(3): self._send_reminder({"tg_id": u["tg_id"], "lang": lang, "friends": (0 if slot != 1 else n), "code": tr["invite_code"] if tr and tr["answers_set"] else ""}, slot)
         elif text.startswith("/start"):
-            payload = text[6:].strip(); code = payload[5:45] if payload.startswith("tree_") else ""
+            code = self.pcode(text[6:])
             if not u["lang_chosen"]:  # step 1: language first, then the welcome screen (invite code travels in the button)
                 self.api("sendMessage", chat_id=chat, text=PICK_ALL, reply_markup=self.langs(code)); return
             self.welcome(chat, u, lang, code)
@@ -191,8 +220,10 @@ class Bot:
     def flush_outbox(self):
         for n in self.svc.outbox():
             u = self.svc._1("SELECT lang FROM users WHERE tg_id=?", n["tg_id"]); lang = u["lang"] if u else "uz"; p = json.loads(n["payload"])
-            text = T[lang]["n_friend"].format(f=p.get("friend", ""), s=p.get("score", 0)) if n["kind"] == "friend_finished" else T[lang]["n_reward"]
-            try: self.api("sendMessage", chat_id=n["tg_id"], text=text); self.svc.mark_sent(n["id"])
+            kw = {}
+            if n["kind"] == "box_letter": text = bx(lang)["new"].format(n=p.get("count", 1)); kw["reply_markup"] = {"inline_keyboard": [[self._web_btn(bx(lang)["new_btn"], "#box")]]}
+            else: text = T[lang]["n_friend"].format(f=p.get("friend", ""), s=p.get("score", 0)) if n["kind"] == "friend_finished" else T[lang]["n_reward"]
+            try: self.api("sendMessage", chat_id=n["tg_id"], text=text, **kw); self.svc.mark_sent(n["id"])
             except urllib.error.HTTPError as e:
                 if e.code in (400, 403): self.svc.mark_sent(n["id"])  # user blocked the bot / chat gone: do not retry forever
             except Exception: log.exception("outbox send failed; will retry")
@@ -229,8 +260,21 @@ class Bot:
                 break
         return sent
 
+    def box_open_tick(self):
+        """1-yanvar 00:00 dan keyin: maktubi bor har bir egasiga «Qutingiz ochildi» xabari (bir martadan)."""
+        sent = 0
+        for r in self.svc.box_open_batch(limit=100):
+            t = bx(r["lang"])
+            try: self.api("sendMessage", chat_id=r["tg_id"], text=t["opened"].format(n=r["count"]), reply_markup={"inline_keyboard": [[self._web_btn(t["opened_btn"], "#box")]]}); sent += 1
+            except urllib.error.HTTPError: pass       # botni bloklagan: qayta urinmaymiz
+            except Exception: log.exception("box open notice failed")
+            time.sleep(0.04)
+        return sent
+
     def reminder_loop(self):
         while not self.stop.is_set():
+            try: self.box_open_tick()
+            except Exception: log.exception("box open tick failed")
             try: self.reminder_tick()
             except Exception: log.exception("reminder tick failed")
             self.stop.wait(30)

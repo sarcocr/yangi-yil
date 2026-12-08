@@ -18,6 +18,7 @@ class FakeTG(BaseHTTPRequestHandler):
         FakeTG.counter += 1; FakeTG.sent.append((method, body))
         res = {"message_id": FakeTG.counter, "photo": [{"file_id": "x"}]}
         if method == "getMe": res = {"username": "SarcoBot"}
+        if method == "savePreparedInlineMessage": res = {"id": "prep123"}
         out = json.dumps({"ok": True, "result": res}).encode()
         self.send_response(200); self.send_header("Content-Length", str(len(out))); self.end_headers(); self.wfile.write(out)
 

@@ -20,3 +20,11 @@ Zanjir: reja (3 kun oldindan) → matn (bepul matn banki, `channel/texts.py`) �
 Admin buyruqlari: `/preview` navbatdagi post · `/plan` reja · `/stats` statistika · `/pause` `/resume` · `/auto on|off`. Postdagi tugmalar: ✅ Tasdiqlash · 🚀 Hozir joylash · 🔄 Qayta yaratish · ❌ Bekor.
 Kanal postlarida «🎄 Yoqdi» tugmasi bor — bosilishlar va viktorina ovozlari bo'yicha qaysi tur yaxshi ishlagani o'lchanadi va keyingi rejada shu turlar ko'proq chiqadi (kamida 3 ta post to'planganda). Telegram bot API ko'rishlar sonini bermaydi.
 Imlo tekshiruvi qoidalarga asoslangan (apostrof, tinish belgilari, ma'lum xatolar ro'yxati, takror so'zlar) — to'liq o'zbek lug'ati emas; tayyor matn banki qo'lda yozilgan va testlarda tekshiriladi. Sozlamalar: `.env.example`.
+
+## 📬 Yangi yil qutisi (sarco/boxart.py, boxtext.py, Service.box_*)
+- Har bir foydalanuvchida bitta quti (`box_…` kodi). Do'stlar maktub yozadi, egasi **1-yanvar 00:00 (Toshkent)** gacha faqat ishoralarni (bosh harf + vaqt) ko'radi — matn va to'liq ism serverdan umuman chiqmaydi. Bitta odam bir qutiga ko'pi bilan 3 ta, har biri ≤ 500 belgi. O'zimga maktub ham shu qutiga tushadi.
+- **«📤 Havolamni yuborish»** → Mini App `savePreparedInlineMessage` + `WebApp.shareMessage` orqali tayyor kartochka (rasm + 2 tugma: «{Ism}ga maktub yozish», «Menga ham quti») odam tanlagan chatga «orqali @bot» bilan ketadi. Eski mijozlarda zaxira: kartochka o'z chatingizga tushadi (ulashish tugmasi bilan).
+- **«📷 Storyda ulashish»** → 9:16 rasm («Havola shu yerda» uzuq-uzuq joyi bilan) oynada ochiladi: **Rasmni saqlash** (+ Telegram 7.8+ da «Storyga joylash» — `shareToStory`, havola avtomatik qo'shiladi). Xuddi shu **archa uchun ham** bor (Archa sahifasi va «Do'stlarni taklif qilish» sahifasidagi «📷 Storyda ulashish»).
+- Bot: `/start box_…` → «Maktub yozish» (Mini App ichida), `/start mybox`; yangi maktub tushganda egasiga xabar; 1-yanvar 00:00 dan keyin «Qutingiz ochildi» xabari (bir martadan, `notif` yoqilgan bo'lsa).
+- Story rasmidagi sayt nomi: `BRAND_SITE` (bo'sh bo'lsa `WEBAPP_URL` domeni). Rasmlar `/card/<token>.png|jpg` orqali 24 soat ochiq turadi (taxmin qilib bo'lmaydigan nom).
+- Telegram talablari: `shareMessage`/`downloadFile` — Bot API 8.0+, `shareToStory` — 7.8+ (eski mijozlarda avtomatik zaxira yo'llar ishlaydi). Namuna rasmlar: `out/box_*.{jpg,png}`.

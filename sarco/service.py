@@ -31,6 +31,11 @@ class Service:
             self.db.execute("ALTER TABLE users ADD COLUMN remind INTEGER NOT NULL DEFAULT 1")  # daily reminders (separate from friend/reward notifications)
         if "bot_blocked" not in [r["name"] for r in self.db.execute("PRAGMA table_info(users)")]:
             self.db.execute("ALTER TABLE users ADD COLUMN bot_blocked INTEGER NOT NULL DEFAULT 0")  # user blocked the bot (set by broadcast); reset when they write again
+        if "box_code" not in [r["name"] for r in self.db.execute("PRAGMA table_info(users)")]:
+            self.db.execute("ALTER TABLE users ADD COLUMN box_code TEXT")                      # «Yangi yil qutisi» havolasi kodi (har kimda bitta)
+            self.db.execute("CREATE UNIQUE INDEX IF NOT EXISTS ux_users_box_code ON users(box_code)")
+        if "box_opened" not in [r["name"] for r in self.db.execute("PRAGMA table_info(users)")]:
+            self.db.execute("ALTER TABLE users ADD COLUMN box_opened INTEGER NOT NULL DEFAULT 0")  # quti ochilgani haqida xabar yuborilganmi
         self.bank = json.load(open(questions_path, encoding="utf-8"))
         if len(self.bank) < N_Q: raise ValueError("question bank has fewer than 12 questions")
         self.admins = set(admin_ids); self.unlock_at = datetime.fromisoformat(unlock_at)
@@ -228,12 +233,80 @@ class Service:
         if not c.rowcount: raise ApiError(404, "not_found")
         return {"ok": True}
 
+    # ---------- «Yangi yil qutisi»: do'stlar yozgan maktublar 1-yanvar 00:00 (Toshkent) da ochiladi. Ochilish vaqtini faqat server hal qiladi.
+    BOX_MAX_CHARS = 500; BOX_PER_SENDER = 3
+
+    @property
+    def box_unlock(self):
+        from .timeutil import new_year_unlock
+        return new_year_unlock(self.unlock_at.year + 1)
+    def box_locked(self): return self.now() < self.box_unlock
+
+    def _box_code(self, user):
+        c = self._1("SELECT box_code FROM users WHERE id=?", user["id"])["box_code"]
+        if c: return c
+        with self._tx():
+            c = self._1("SELECT box_code FROM users WHERE id=?", user["id"])["box_code"]
+            if not c:
+                c = "box_" + secrets.token_urlsafe(9)[:12]
+                self.db.execute("UPDATE users SET box_code=? WHERE id=?", (c, user["id"]))
+        return c
+
+    def box_count(self, uid): return self._1("SELECT COUNT(*) c FROM box_letters WHERE owner_id=? AND reported=0", uid)["c"]
+
+    def _box_times(self): return {"now": iso(self.now()), "unlock_at": iso(self.box_unlock), "locked": self.box_locked()}
+
+    def my_box(self, user):
+        """Egasi ko'radigan holat. Qulfda: faqat ishoralar (bosh harf + vaqt), matn va to'liq ism HECH QACHON yuborilmaydi."""
+        rows = self._q("SELECT l.id, l.sender_id, l.text, l.created_at, u.first_name FROM box_letters l JOIN users u ON u.id=l.sender_id WHERE l.owner_id=? AND l.reported=0 ORDER BY l.id", user["id"])
+        out = {"code": self._box_code(user), "count": len(rows), "self_count": sum(1 for r in rows if r["sender_id"] == user["id"]), "max_chars": self.BOX_MAX_CHARS, **self._box_times()}
+        if self.box_locked():
+            out["hints"] = [{"self": r["sender_id"] == user["id"], "initial": ((r["first_name"] or "?")[:1]).upper(), "at": r["created_at"]} for r in rows]
+        else:
+            out["letters"] = [{"id": r["id"], "self": r["sender_id"] == user["id"], "from": r["first_name"] or "", "text": r["text"], "at": r["created_at"]} for r in rows]
+        return out
+
+    def box_public(self, user, code):
+        o = self._1("SELECT id, first_name FROM users WHERE box_code=? AND blocked=0", code or "")
+        if not o: raise ApiError(404, "bad_box")
+        mine = self._1("SELECT COUNT(*) c FROM box_letters WHERE owner_id=? AND sender_id=?", o["id"], user["id"])["c"]
+        return {"owner_name": o["first_name"] or "", "is_owner": o["id"] == user["id"], "mine": mine, "left": max(0, self.BOX_PER_SENDER - mine), "max_chars": self.BOX_MAX_CHARS, **self._box_times()}
+
+    def box_send(self, user, code, text):
+        """code=None -> o'zimga maktub. Boshqa odamning qutisiga: kod bilan."""
+        text = (text or "").strip() if isinstance(text, str) else ""
+        if not (1 <= len(text) <= self.BOX_MAX_CHARS): raise ApiError(422, "bad_text")
+        with self._tx():
+            if code:
+                o = self._1("SELECT * FROM users WHERE box_code=? AND blocked=0", code)
+                if not o: raise ApiError(404, "bad_box")
+            else: o = user
+            if not self.box_locked(): raise ApiError(409, "box_open")
+            if self._1("SELECT COUNT(*) c FROM box_letters WHERE owner_id=? AND sender_id=?", o["id"], user["id"])["c"] >= self.BOX_PER_SENDER: raise ApiError(429, "letter_limit")
+            lid = self.db.execute("INSERT INTO box_letters(owner_id,sender_id,text,created_at) VALUES(?,?,?,?)", (o["id"], user["id"], text, iso(self.now()))).lastrowid
+            if o["id"] != user["id"]: self._notify(o["id"], "box_letter", {"count": self.box_count(o["id"])}, f"boxletter:{lid}")
+        return {"ok": True, "id": lid, "count": self.box_count(o["id"]), "owner_name": o["first_name"] or ""}
+
+    def box_open_batch(self, limit=100, max_age_days=7):
+        """Quti ochilgandan keyin: maktubi bor har bir egasiga BIR marta xabar (belgi yuborishdan OLDIN qo'yiladi)."""
+        if self.box_locked() or self.now() > self.box_unlock + __import__("datetime").timedelta(days=max_age_days): return []
+        out = []
+        with self._tx():
+            for r in self._q("SELECT u.id,u.tg_id,u.lang FROM users u WHERE u.box_opened=0 AND u.blocked=0 AND u.notif=1 AND EXISTS (SELECT 1 FROM box_letters l WHERE l.owner_id=u.id AND l.reported=0) ORDER BY u.id LIMIT ?", limit):
+                self.db.execute("UPDATE users SET box_opened=1 WHERE id=?", (r["id"],)); out.append({"tg_id": r["tg_id"], "lang": r["lang"], "count": self.box_count(r["id"])})
+        return out
+
+    def tree_story_info(self, user):
+        t = self._tree_of(user["id"])
+        if not t: raise ApiError(404, "no_tree")
+        return {"name": t["name"], "level": self._1("SELECT COUNT(*) c FROM user_rewards WHERE user_id=?", user["id"])["c"], "friends": self._1("SELECT COUNT(*) c FROM attempts WHERE tree_id=?", t["id"])["c"], "code": t["invite_code"]}
+
     # ---------- admin
     def _admin(self, user):
         if user["tg_id"] not in self.admins: raise ApiError(403, "forbidden")
     def admin_stats(self, user):
         self._admin(user); c = lambda t: self._1(f"SELECT COUNT(*) c FROM {t}")["c"]
-        return {"users": c("users"), "trees": c("trees"), "attempts": c("attempts"), "wishes": c("wishes"), "reports": c("reports")}
+        return {"users": c("users"), "trees": c("trees"), "attempts": c("attempts"), "wishes": c("wishes"), "reports": c("reports"), "box_letters": c("box_letters")}
     def admin_block(self, user, tg_id, blocked=True):
         self._admin(user)
         if not self.db.execute("UPDATE users SET blocked=? WHERE tg_id=?", (1 if blocked else 0, tg_id)).rowcount: raise ApiError(404, "not_found")

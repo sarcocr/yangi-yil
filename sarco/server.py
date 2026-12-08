@@ -22,17 +22,17 @@ class CardStore:
         import tempfile
         self.root = Path(root or os.environ.get("SARCO_CARD_DIR") or Path(tempfile.gettempdir()) / "sarco_cards"); self.root.mkdir(parents=True, exist_ok=True)
         self.ttl, self.cap = ttl, cap
-    def put(self, png: bytes) -> str:
+    def put(self, data: bytes, ext="png") -> str:
         import secrets
-        self._clean(); tok = secrets.token_urlsafe(16); (self.root / f"{tok}.png").write_bytes(png); return tok
-    def get(self, tok):
-        f = self.root / f"{tok}.png"
-        return f.read_bytes() if re.fullmatch(r"[A-Za-z0-9_-]{16,40}", tok) and f.is_file() and time.time() - f.stat().st_mtime < self.ttl else None
+        self._clean(); tok = secrets.token_urlsafe(16); (self.root / f"{tok}.{ext if ext in ('png', 'jpg') else 'png'}").write_bytes(data); return tok
+    def get(self, tok, ext="png"):
+        f = self.root / f"{tok}.{ext}"
+        return f.read_bytes() if ext in ("png", "jpg") and re.fullmatch(r"[A-Za-z0-9_-]{16,40}", tok) and f.is_file() and time.time() - f.stat().st_mtime < self.ttl else None
     def _clean(self):
-        files = sorted(self.root.glob("*.png"), key=lambda f: f.stat().st_mtime)
+        files = sorted([*self.root.glob("*.png"), *self.root.glob("*.jpg")], key=lambda f: f.stat().st_mtime)
         for f in files:
             if time.time() - f.stat().st_mtime > self.ttl: f.unlink(missing_ok=True)
-        files = sorted(self.root.glob("*.png"), key=lambda f: f.stat().st_mtime)
+        files = sorted([*self.root.glob("*.png"), *self.root.glob("*.jpg")], key=lambda f: f.stat().st_mtime)
         for f in files[:max(0, len(files) - self.cap + 1)]: f.unlink(missing_ok=True)
 
 def make_server(svc: Service, bot_token, static_dir, host="127.0.0.1", port=8000, dev_auth=False, rate=60, bot_username="", bot=None, public_url="", card_dir=None):
@@ -45,7 +45,7 @@ def make_server(svc: Service, bot_token, static_dir, host="127.0.0.1", port=8000
     @route("GET", "/api/time")
     def _(u, b, m): return {**svc.time_info(), "bot": bot_username, "build": "v3-2026-12-06"}
     @route("GET", "/api/me")
-    def _(u, b, m): return {"id": u["tg_id"], "name": u["first_name"], "lang": u["lang"], "notif": bool(u["notif"]), "region": u["region"], "tree": svc.my_tree(u), "is_admin": u["tg_id"] in svc.admins}
+    def _(u, b, m): return {"id": u["tg_id"], "name": u["first_name"], "lang": u["lang"], "notif": bool(u["notif"]), "region": u["region"], "tree": svc.my_tree(u), "box_count": svc.box_count(u["id"]), "is_admin": u["tg_id"] in svc.admins}
     @route("POST", "/api/settings")
     def _(u, b, m): return svc.settings(u, b.get("lang"), b.get("notif"))
     @route("POST", "/api/tree")
@@ -95,6 +95,54 @@ def make_server(svc: Service, bot_token, static_dir, host="127.0.0.1", port=8000
             except Exception:
                 import logging; logging.getLogger("sarco").exception("sendPhoto to user failed"); raise ApiError(502, "send_failed")
         return {"url": url, "text": g["text"], "sent": sent}
+    # ---------- «Yangi yil qutisi» + story
+    def base_url(b):
+        if public_url: return public_url.rstrip("/")
+        host = b.get("_host") or ""; local = host.startswith(("127.", "localhost", "[::1]"))
+        return f"{b.get('_proto') or ('http' if local else 'https')}://{host}"
+    def stored(b, data, ext):
+        tok = cards.put(data, ext); return {"url": f"{base_url(b)}/card/{tok}.{ext}", "path": f"/card/{tok}.{ext}"}
+    def site_label(b): return (os.environ.get("BRAND_SITE") or re.sub(r"^https?://", "", base_url(b))).strip("/")[:40]
+    def bot_link(code): return f"https://t.me/{bot_username}?start={code}" if bot_username else code
+    @route("GET", "/api/box")
+    def _(u, b, m): return svc.my_box(u)
+    @route("GET", "/api/box/([\\w-]{6,40})")
+    def _(u, b, m): return svc.box_public(u, m[1])
+    @route("POST", "/api/box/self")
+    def _(u, b, m): return svc.box_send(u, None, b.get("text"))
+    @route("POST", "/api/box/([\\w-]{6,40})/letter")
+    def _(u, b, m): return svc.box_send(u, m[1], b.get("text"))
+    def render_safe(fn, *a):
+        try: return fn(*a)
+        except Exception:
+            import logging; logging.getLogger("sarco").exception("box image render failed"); raise ApiError(503, "render_unavailable")
+    @route("POST", "/api/box/share")
+    def _(u, b, m):
+        """Quti kartochkasi (JPEG) -> Telegram'ning «ulashish» oynasi uchun tayyor xabar (savePreparedInlineMessage). Eski mijozlar uchun: send=true — kartochka o'z chatiga tushadi."""
+        from . import boxart, boxtext
+        box = svc.my_box(u); left = (svc.box_unlock - svc.now()).total_seconds() * 1000
+        jpg = render_safe(boxart.share_card, u["first_name"], box["count"], left, u["lang"]); url = stored(b, jpg, "jpg")["url"]
+        link = bot_link(box["code"]); cap = boxtext.caption(u["lang"], (u["first_name"] or ""), box["count"]); out = {"url": url, "link": link, "prepared_id": None, "sent": False}
+        if not bot or not bot_username: return out
+        mk = boxtext.share_markup(u["lang"], u["first_name"], bot_username, box["code"])
+        if b.get("send"):
+            try: bot.send_media("sendPhoto", "photo", u["tg_id"], jpg, "quti.jpg", "image/jpeg", cap, {"inline_keyboard": mk["inline_keyboard"] + [[{"text": boxtext.bx(u["lang"])["share"], "url": "https://t.me/share/url?url=" + __import__("urllib.parse").parse.quote(link, safe="")}]]}, "HTML"); out["sent"] = True
+            except Exception:
+                import logging; logging.getLogger("sarco").exception("box sendPhoto failed"); raise ApiError(502, "send_failed")
+        else:
+            try: out["prepared_id"] = bot.prepare_inline_photo(u["tg_id"], url, cap, mk)
+            except Exception: import logging; logging.getLogger("sarco").exception("savePreparedInlineMessage failed")   # mijoz zaxira yo'lga o'tadi
+        return out
+    @route("POST", "/api/box/story")
+    def _(u, b, m):
+        from . import boxart
+        box = svc.my_box(u); png = render_safe(boxart.story_box, u["first_name"], box["count"], u["lang"], site_label(b)); link = bot_link(box["code"])
+        return {**stored(b, png, "png"), "link": link, "count": box["count"]}
+    @route("POST", "/api/tree/story")
+    def _(u, b, m):
+        from . import boxart
+        i = svc.tree_story_info(u); png = render_safe(boxart.story_tree, i["name"], i["level"], i["friends"], u["lang"], site_label(b)); link = f"https://t.me/{bot_username}?start=tree_{i['code']}" if bot_username else i["code"]
+        return {**stored(b, png, "png"), "link": link, "friends": i["friends"]}
     @route("GET", "/api/calendar")
     def _(u, b, m): return svc.calendar(u)
     @route("GET", "/api/forecast")
@@ -129,10 +177,13 @@ def make_server(svc: Service, bot_token, static_dir, host="127.0.0.1", port=8000
             raise AuthError("unauthorized")
         def _handle(self, method):
             path = self.path.split("?")[0]
-            mc = re.fullmatch(r"/card/([A-Za-z0-9_-]{16,40})\.png", path)
+            mc = re.fullmatch(r"/card/([A-Za-z0-9_-]{16,40})\.(png|jpg)", path)
             if mc and method == "GET":
-                png = cards.get(mc[1])
-                return self._send(200, png, "image/png") if png else self._send(404, {"error": "not_found"})
+                img = cards.get(mc[1], mc[2])
+                return self._send(200, img, "image/png" if mc[2] == "png" else "image/jpeg") if img else self._send(404, {"error": "not_found"})
+            if path == "/mailbox.svg" and method == "GET":
+                from .boxart import mailbox_svg
+                return self._send(200, mailbox_svg().encode(), "image/svg+xml")
             if not path.startswith("/api/"):
                 if method != "GET": return self._send(405, {"error": "method"})
                 f = (static / (path.lstrip("/") or "index.html")).resolve()
@@ -147,6 +198,7 @@ def make_server(svc: Service, bot_token, static_dir, host="127.0.0.1", port=8000
                 except ValueError: raise ApiError(400, "bad_json")
                 if not isinstance(body, dict): raise ApiError(400, "bad_json")
                 body["_host"] = (self.headers.get("X-Forwarded-Host") or self.headers.get("Host") or "").split(",")[0].strip()
+                body["_proto"] = (self.headers.get("X-Forwarded-Proto") or "").split(",")[0].strip().lower() if (self.headers.get("X-Forwarded-Proto") or "").strip().lower().startswith(("http", "https")) else ""
                 for mt, rx, fn in R:
                     m = rx.match(path)
                     if mt == method and m:
