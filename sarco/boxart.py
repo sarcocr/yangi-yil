@@ -301,12 +301,14 @@ def _story_top(im, pill, title, sub, icon_letter, lang, name_for_font):
     d.text((W / 2 + (30 if icon_letter else 0), 500), sub, font=sf, fill=GOLD, anchor="mm")
     if icon_letter: _letter_icon(d, W / 2 - tw / 2 - 6, 502, 22)
 
-def _story_bottom(im, T, site):
-    W, H = im.size; lf = font(38, "Bold"); lw = ImageDraw.Draw(im).textlength(T["link"], font=lf)
-    bw = int(lw + 190); x0, x1, y0, y1 = W / 2 - bw / 2, W / 2 + bw / 2, 1560, 1664
-    _glass(im, (x0, y0, x1, y1), 52, fill=30, line=0); d = ImageDraw.Draw(im, "RGBA"); _dashed_rrect(d, (x0, y0, x1, y1), 52, GOLD + (255,), 4)
-    _chain(d, x0 + 70, (y0 + y1) / 2, 17, GOLD, 5); d.text((x0 + 118, (y0 + y1) / 2 + 1), T["link"], font=lf, fill=WHITE, anchor="lm")
-    if site: d.text((W / 2, 1735), site, font=font(30, "Bold"), fill=LAV, anchor="mm")
+def _story_bottom(im, T, site, pill=True, site_y=1735):
+    W, H = im.size
+    if pill:
+        lf = font(38, "Bold"); lw = ImageDraw.Draw(im).textlength(T["link"], font=lf)
+        bw = int(lw + 190); x0, x1, y0, y1 = W / 2 - bw / 2, W / 2 + bw / 2, 1560, 1664
+        _glass(im, (x0, y0, x1, y1), 52, fill=30, line=0); d = ImageDraw.Draw(im, "RGBA"); _dashed_rrect(d, (x0, y0, x1, y1), 52, GOLD + (255,), 4)
+        _chain(d, x0 + 70, (y0 + y1) / 2, 17, GOLD, 5); d.text((x0 + 118, (y0 + y1) / 2 + 1), T["link"], font=lf, fill=WHITE, anchor="lm")
+    if site: ImageDraw.Draw(im, "RGBA").text((W / 2, site_y), site, font=font(30, "Bold"), fill=LAV, anchor="mm")
 
 def story_box(name, count, lang="uz", site=""):
     T = tx(lang); name = clean_name(name); im = _story_base(random.Random(5)); title = T["story_box"].format(n=name)

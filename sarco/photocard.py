@@ -61,5 +61,5 @@ def render(photo_bytes, style, name, lang="uz", site="", year=2027):
         a = math.radians(ang); B._sparkle(d, cx + (R + 70) * math.cos(a), cy + (R + 70) * math.sin(a), 22, (255, 217, 138, 235))
     yf, _ = B._fit(d, T["photo_year"].format(y=year), lambda z: B.font(z, "ExtraBold"), 700, 150, 80)
     B._glow_text(im, (540, 1385), T["photo_year"].format(y=year), yf, B.WHITE, glow=ring, strength=100, blur=18)
-    B._story_bottom(im, T, site)
+    B._story_bottom(im, T, site, pill=False, site_y=1790)
     buf = io.BytesIO(); im.save(buf, "PNG", optimize=True); return buf.getvalue()

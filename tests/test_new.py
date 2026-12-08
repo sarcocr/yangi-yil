@@ -90,19 +90,29 @@ class BotNew(unittest.TestCase):
     def test_eve_tick_sends_once(self):
         a, b = self.u(1, "A"), self.u(2, "B"); self.svc.box_send(b, self.svc.my_box(a)["code"], "x"); self.svc.my_box(b); self.c.t = datetime(2026, 12, 31, 7, 0, tzinfo=timezone.utc)
         self.assertEqual(self.bot.box_eve_tick(), 2); texts = {m["chat_id"]: m["text"] for m in self.sent("sendMessage")}; self.assertIn("1 ta maktub", texts[1]); self.assertIn("bo‘sh", texts[2]); self.assertEqual(self.bot.box_eve_tick(), 0)
-    def test_photo_flow_five_styles_and_file(self):
-        self.u(5, "Ali"); self.msg(5, text="/rasm"); self.assertIn("selfi", self.sent("sendMessage")[-1]["text"].lower())
-        self.msg(5, text="salom"); self.assertIn("rasm", self.sent("sendMessage")[-1]["text"].lower())            # rasm kutilganda matn: tushuntirish
-        self.msg(5, photo=[{"file_id": "small"}, {"file_id": "big"}]); kb = self.sent("sendMessage")[-1]["reply_markup"]["inline_keyboard"]
+    def test_photo_flow_name_selfie_styles_buttons_file_back(self):
+        self.u(5, "Ali"); self.msg(5, text="/rasm"); self.assertIn("kimga", self.sent("sendMessage")[-1]["text"].lower())          # 1) kim uchun?
+        self.msg(5, text="<b>"); self.assertIn("1–24", self.sent("sendMessage")[-1]["text"])                                    # noto'g'ri ism
+        self.msg(5, text="Madina"); self.assertIn("selfi", self.sent("sendMessage")[-1]["text"].lower())                         # 2) selfi
+        self.msg(5, text="salom"); self.assertIn("rasm", self.sent("sendMessage")[-1]["text"].lower())                           # selfi kutilganda matn: tushuntirish
+        self.msg(5, photo=[{"file_id": "small"}, {"file_id": "big"}]); kb = self.sent("sendMessage")[-1]["reply_markup"]["inline_keyboard"]   # 3) uslub
         self.assertEqual([r[0]["callback_data"] for r in kb[:5]], ["ph:s:" + s for s in photocard.STYLES])
         n = len(self.sent("sendPhoto")); self.cb(5, "ph:s:santa"); p = self.sent("sendPhoto"); self.assertEqual(len(p), n + 1); self.assertTrue(p[-1]["_png"]); self.assertIn("t.me/SarcoBot", p[-1]["caption"])
+        rows = p[-1]["reply_markup"]["inline_keyboard"]; flat = [b.get("callback_data") or b.get("url") for r in rows for b in r]
+        self.assertEqual(len(rows), 2); self.assertTrue(any(str(f).startswith("https://t.me/share/url") for f in flat)); self.assertIn("ph:r", flat); self.assertIn("ph:d:santa", flat); self.assertIn("ph:b", flat)
+        m = len(self.sent("sendMessage")); self.cb(5, "ph:r"); self.assertEqual(len(self.sent("sendMessage")), m + 1)                                      # uslubni o'zgartirish
+        self.assertEqual([r[0]["callback_data"] for r in self.sent("sendMessage")[-1]["reply_markup"]["inline_keyboard"][:5]], ["ph:s:" + s for s in photocard.STYLES])
+        self.cb(5, "ph:s:gold"); self.assertEqual(len(self.sent("sendPhoto")), n + 2)
         self.cb(5, "ph:d:gold"); d = self.sent("sendDocument"); self.assertEqual(len(d), 1); self.assertTrue(d[-1]["_png"])
-        self.cb(5, "ph:x"); self.assertIsNone(self.svc.draft_get(self.svc._1("SELECT * FROM users WHERE tg_id=5")))
+        k = len(self.sent("sendPhoto")); self.cb(5, "ph:b"); self.assertIsNone(self.svc.draft_get(self.svc._1("SELECT * FROM users WHERE tg_id=5")))       # bosh oynaga qaytish
+        self.assertGreater(len(self.sent("sendPhoto")), k)
+    def test_photo_cancel_clears_draft(self):
+        self.u(8, "Ali"); self.msg(8, text="/rasm"); self.cb(8, "ph:x"); self.assertIsNone(self.svc.draft_get(self.svc._1("SELECT * FROM users WHERE tg_id=8")))
     def test_style_button_without_photo_is_harmless(self):
         self.u(6, "Ali"); self.cb(6, "ph:s:violet"); self.assertEqual(self.sent("sendPhoto"), []); self.cb(6, "ph:s:hack"); self.assertEqual(self.sent("sendPhoto"), [])
     def test_menu_has_photo_button_and_rasm_command(self):
         kb = self.bot.menu("uz")["inline_keyboard"]; self.assertIn("ph:new", [b.get("callback_data") for r in kb for b in r])
-        self.u(7, "Ali"); self.cb(7, "ph:new"); self.assertIn("selfi", self.sent("sendMessage")[-1]["text"].lower())
+        self.u(7, "Ali"); self.cb(7, "ph:new"); self.assertIn("kimga", self.sent("sendMessage")[-1]["text"].lower())
 
 class Photo(unittest.TestCase):
     def test_all_styles_are_story_size_and_bad_input_raises(self):
