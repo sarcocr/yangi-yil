@@ -9,6 +9,8 @@ from .remind import REM
 from .gate import Gate, G as GATE_T, DEFAULT_CHANNEL
 from .admin import Admin
 from .boxtext import bx
+from .extratext import ex
+from .photoflow import PhotoFlow
 from .channel.manager import Manager
 log = logging.getLogger("sarco.bot")
 
@@ -42,7 +44,7 @@ class Bot:
         hours = [int(x) for x in os.environ.get("REMIND_HOURS", "11,16,20").replace(";", ",").split(",") if x.strip().isdigit() and 0 <= int(x) <= 23][:3]
         self.remind_hours = hours or [11, 16, 20]                     # Asia/Tashkent local hours, at most 3 a day
         self.remind_until = new_year_unlock(svc.unlock_at.year + 1) + timedelta(days=1)   # stop after New Year's day
-        self.flow = CardFlow(self)
+        self.flow = CardFlow(self); self.photo = PhotoFlow(self)
         self.gate = Gate(self, os.environ.get("REQUIRED_CHANNEL", DEFAULT_CHANNEL))   # REQUIRED_CHANNEL= (empty) turns the forced subscription off
         self.admin = Admin(self)
         self.mm = Manager(self)        # kanal avtoposti (AI Media Manager); MM_ENABLED=0 bilan o'chadi
@@ -81,6 +83,11 @@ class Bot:
                      result={"type": "photo", "id": secrets.token_hex(8), "photo_url": photo_url, "thumbnail_url": photo_url, "photo_width": 1080, "photo_height": 1200, "title": "Yangi yil qutisi", "caption": caption, "parse_mode": "HTML", "reply_markup": markup})
         return r.get("id") if isinstance(r, dict) else None
 
+    def download_file(self, file_id):
+        """Telegram fayli baytlari (getFile -> /file/bot<token>/<path>)."""
+        info = self.api("getFile", file_id=file_id); path = info["file_path"]
+        with urllib.request.urlopen(urllib.request.Request(f"{self.base}/file/bot{self.token}/{path}"), timeout=60) as r: return r.read()
+
     def get_username(self):
         """Bot's @username (cached); '' when it cannot be determined."""
         if not self.username:
@@ -97,7 +104,7 @@ class Bot:
     def menu(self, lang, code=None):
         t = T[lang]; w = lambda text, path: {"text": text, "web_app": {"url": f"{self.web}/{path}"}}
         if not self.web.startswith("https://"): w = lambda text, path: {"text": text, "callback_data": "soon"}  # Telegram requires https for web_app
-        return {"inline_keyboard": [[w(t["tree"], "#tree")], [w(t["game"], "#game"), {"text": t["card"], "callback_data": "cf:new"}], [w(t["wish"], "#box"), w(t["res"], "#res")],
+        return {"inline_keyboard": [[w(t["tree"], "#tree")], [w(t["game"], "#game"), {"text": t["card"], "callback_data": "cf:new"}], [w(t["wish"], "#box"), w(t["res"], "#res")], [{"text": ex(lang)["ph_btn"], "callback_data": "ph:new"}],
                 [w(t["me"], "#me"), {"text": t["lang"], "callback_data": "lang"}], [{"text": t["help"], "callback_data": "help"}]]}
     @property
     def LANGS(self): return self.langs()
@@ -112,11 +119,13 @@ class Bot:
         p = (payload or "").strip()
         if p.startswith("tree_") and re.fullmatch(r"[\w-]{1,40}", p[5:45]): return p[5:45]
         if p.startswith("box_") and re.fullmatch(r"box_[\w-]{12}", p[:16]): return p[:16]
+        if p.startswith("grp_") and re.fullmatch(r"grp_[\w-]{12}", p[:16]): return p[:16]
         return "mybox" if p == "mybox" else ""
 
     def box_intro(self, chat, u, lang, code):
         """Quti havolasi bilan kirgan odamga: kimning qutisi ekani va «Maktub yozish» tugmasi (Mini App ichida)."""
         t = bx(lang)
+        if code.startswith("grp_"): return self.group_intro(chat, u, lang, code)
         if code == "mybox":
             self.api("sendMessage", chat_id=chat, text=t["m_intro"], reply_markup={"inline_keyboard": [[self._web_btn(t["m_btn"], "#box")]]}); return
         o = self.svc._1("SELECT id, first_name FROM users WHERE box_code=? AND blocked=0", code)
@@ -124,6 +133,13 @@ class Bot:
         if o["id"] == u["id"]: self.api("sendMessage", chat_id=chat, text=t["w_self"], reply_markup={"inline_keyboard": [[self._web_btn(t["m_btn"], "#box")]]}); return
         if not self.svc.box_locked(): self.api("sendMessage", chat_id=chat, text=t["w_open"]); return
         self.api("sendMessage", chat_id=chat, text=t["w_intro"].format(n=o["first_name"] or ""), reply_markup={"inline_keyboard": [[self._web_btn(t["w_btn"], f"?box={code}")]]})
+
+    def group_intro(self, chat, u, lang, code):
+        x = ex(lang); g = self.svc._1("SELECT name FROM box_groups WHERE code=?", code)
+        if not g: return
+        if not self.svc.box_locked(): self.api("sendMessage", chat_id=chat, text=x["grp_open"]); return
+        self.svc.group_join(u, code)
+        self.api("sendMessage", chat_id=chat, text=x["grp_intro"].format(g=g["name"]), reply_markup={"inline_keyboard": [[self._web_btn(x["grp_write"], f"?grp={code}")]]})
 
     def welcome(self, chat, u, lang, code=""):
         """Banner photo + greeting + menu; then, for a friend's link, the button that opens that tree."""
@@ -135,7 +151,7 @@ class Bot:
                 sent = True
             except Exception: log.exception("sendPhoto failed; falling back to text")
         if not sent: self.api("sendMessage", chat_id=chat, text=text, reply_markup=kb)
-        if code == "mybox" or code.startswith("box_"):
+        if code == "mybox" or code.startswith("box_") or code.startswith("grp_"):
             if self.web.startswith("https://"): self.box_intro(chat, u, lang, code)
         elif code and self.web.startswith("https://"):
             self.api("sendMessage", chat_id=chat, text=t["invited"], reply_markup={"inline_keyboard": [[{"text": t["open"], "web_app": {"url": f"{self.web}/?code={code}"}}]]})
@@ -165,10 +181,14 @@ class Bot:
         if not self.gate.is_member(u["tg_id"]):      # 2-qadam: majburiy obuna: kanalga a'zo bo'lmaguncha hech narsa ishlamaydi
             code = self.pcode(text[6:]) if text.startswith("/start") else ""
             self.gate.ask(chat, lang, code); return
+        if (m.get("photo") or m.get("document")) and self.photo.on_photo(chat, u, m): return
         if not text.startswith("/"):
+            if self.photo.on_text(chat, u, text): return
             self.flow.on_text(chat, u, text); return     # typed answers of the card builder (name / own wish / signature)
         if not text.startswith("/tabrik"): self.flow.reset_waiting(chat, u)
-        if text.startswith("/tabrik"): self.flow.start(chat, u)
+        if not text.startswith("/rasm") and self.photo.waiting(u): self.svc.draft_clear(u)
+        if text.startswith("/rasm"): self.photo.start(chat, u)
+        elif text.startswith("/tabrik"): self.flow.start(chat, u)
         elif text.startswith("/admin") or text.startswith("/bekor"): pass
         elif text.startswith("/eslatma"):
             r = REM[lang]; on = not self.svc._1("SELECT remind FROM users WHERE id=?", u["id"])["remind"]
@@ -198,6 +218,8 @@ class Bot:
         if not self.gate.is_member(u["tg_id"]):
             self.api("answerCallbackQuery", callback_query_id=c["id"], text=GATE_T.get(lang, GATE_T["uz"])["no"], show_alert=True); self.gate.ask(chat, lang); return
         if d.startswith("cf:"): self.flow.on_callback(c, u); return
+        if d == "ph:new": self.api("answerCallbackQuery", callback_query_id=c["id"]); self.photo.start(chat, u); return
+        if d.startswith("ph:"): self.photo.on_callback(c, u); return
         if d == "rem:off":
             self.svc.set_remind_by_tg(u["tg_id"], False); self.api("answerCallbackQuery", callback_query_id=c["id"], text=REM[lang]["off_done"]); return
         self.api("answerCallbackQuery", callback_query_id=c["id"], text=T[lang]["soon"] if d == "soon" else None)
@@ -222,6 +244,8 @@ class Bot:
             u = self.svc._1("SELECT lang FROM users WHERE tg_id=?", n["tg_id"]); lang = u["lang"] if u else "uz"; p = json.loads(n["payload"])
             kw = {}
             if n["kind"] == "box_letter": text = bx(lang)["new"].format(n=p.get("count", 1)); kw["reply_markup"] = {"inline_keyboard": [[self._web_btn(bx(lang)["new_btn"], "#box")]]}
+            elif n["kind"] == "box_thanks": text = ex(lang)["thanks"].format(n=p.get("from", "") or "…")
+            elif n["kind"] == "group_letter": text = ex(lang)["grp_new"].format(g=p.get("name", ""), n=p.get("count", 1)); kw["reply_markup"] = {"inline_keyboard": [[self._web_btn(ex(lang)["grp_btn"], "#box")]]}
             else: text = T[lang]["n_friend"].format(f=p.get("friend", ""), s=p.get("score", 0)) if n["kind"] == "friend_finished" else T[lang]["n_reward"]
             try: self.api("sendMessage", chat_id=n["tg_id"], text=text, **kw); self.svc.mark_sent(n["id"])
             except urllib.error.HTTPError as e:
@@ -271,8 +295,21 @@ class Bot:
             time.sleep(0.04)
         return sent
 
+    def box_eve_tick(self):
+        """31-dekabr: «quti bugun tunda ochiladi» (bir martadan)."""
+        sent = 0
+        for r in self.svc.box_eve_batch(limit=100):
+            x = ex(r["lang"])
+            try: self.api("sendMessage", chat_id=r["tg_id"], text=(x["eve"].format(n=r["count"]) if r["count"] else x["eve0"]), reply_markup={"inline_keyboard": [[self._web_btn(x["eve_btn"], "#box")]]}); sent += 1
+            except urllib.error.HTTPError: pass
+            except Exception: log.exception("box eve notice failed")
+            time.sleep(0.04)
+        return sent
+
     def reminder_loop(self):
         while not self.stop.is_set():
+            try: self.box_eve_tick()
+            except Exception: log.exception("box eve tick failed")
             try: self.box_open_tick()
             except Exception: log.exception("box open tick failed")
             try: self.reminder_tick()
@@ -287,7 +324,7 @@ class Bot:
         try: self.api("deleteWebhook")
         except Exception: log.exception("deleteWebhook failed")
         try:
-            for lc, cmds in (("", [("start", "Boshlash"), ("tabrik", "Tabrik yaratish"), ("menu", "Menyu"), ("eslatma", "Eslatmalarni yoqish/o‘chirish"), ("help", "Yordam")]),):
+            for lc, cmds in (("", [("start", "Boshlash"), ("tabrik", "Tabrik yaratish"), ("rasm", "Rasmli tabrik"), ("menu", "Menyu"), ("eslatma", "Eslatmalarni yoqish/o‘chirish"), ("help", "Yordam")]),):
                 self.api("setMyCommands", commands=[{"command": a, "description": b} for a, b in cmds])
         except Exception: log.exception("setMyCommands failed")
         for a in self.svc.admins:    # /admin faqat adminlarning menyusida ko'rinadi

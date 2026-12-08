@@ -102,8 +102,11 @@ def make_server(svc: Service, bot_token, static_dir, host="127.0.0.1", port=8000
         return f"{b.get('_proto') or ('http' if local else 'https')}://{host}"
     def stored(b, data, ext):
         tok = cards.put(data, ext); return {"url": f"{base_url(b)}/card/{tok}.{ext}", "path": f"/card/{tok}.{ext}"}
-    def site_label(b): return (os.environ.get("BRAND_SITE") or re.sub(r"^https?://", "", base_url(b))).strip("/")[:40]
+    def site_label(b):
+        """Rasm tagidagi yozuv: bu sayt emas, bot — @sarcotabrikchi_bot. BRAND_SITE faqat qo'lda berilsa ishlatiladi."""
+        return (os.environ.get("BRAND_SITE") or (f"@{bot_username}" if bot_username else "")).strip()[:40]
     def bot_link(code): return f"https://t.me/{bot_username}?start={code}" if bot_username else code
+    def bot_link_g(b): return ""
     @route("GET", "/api/box")
     def _(u, b, m): return svc.my_box(u)
     @route("GET", "/api/box/([\\w-]{6,40})")
@@ -143,6 +146,35 @@ def make_server(svc: Service, bot_token, static_dir, host="127.0.0.1", port=8000
         from . import boxart
         i = svc.tree_story_info(u); png = render_safe(boxart.story_tree, i["name"], i["level"], i["friends"], u["lang"], site_label(b)); link = f"https://t.me/{bot_username}?start=tree_{i['code']}" if bot_username else i["code"]
         return {**stored(b, png, "png"), "link": link, "friends": i["friends"]}
+    @route("POST", "/api/box/story_recap")
+    def _(u, b, m):
+        from . import boxart
+        r = svc.box_recap(u); png = render_safe(boxart.story_recap, r["year"], r["count"], r["friends"], r["initials"], u["first_name"], u["lang"], site_label(b))
+        return {**stored(b, png, "png"), "link": f"https://t.me/{bot_username}?start=mybox" if bot_username else r["code"], "count": r["count"]}
+    @route("POST", "/api/box/thank")
+    def _(u, b, m): return svc.box_thank(u, b.get("id"))
+    # ---------- guruh qutisi
+    @route("GET", "/api/groups")
+    def _(u, b, m): return svc.my_groups(u)
+    @route("POST", "/api/groups")
+    def _(u, b, m): return (lambda g: {**g, "link": bot_link(g["code"])})(svc.group_create(u, b.get("name")))
+    @route("GET", "/api/group/(grp_[\\w-]{12})")
+    def _(u, b, m): return {**svc.group_view(u, m[1]), "link": bot_link(m[1])}
+    @route("POST", "/api/group/(grp_[\\w-]{12})/letter")
+    def _(u, b, m): return svc.group_send(u, m[1], b.get("text"))
+    # ---------- story rasmini o'z chatiga yuborish (Instagram/Telegram story uchun: «Ulashish» -> Instagram)
+    @route("POST", "/api/story/to_chat")
+    def _(u, b, m):
+        if not bot: raise ApiError(503, "bot_unavailable")
+        tok = (b.get("path") or "").rsplit("/", 1)[-1]; mt = re.fullmatch(r"([A-Za-z0-9_-]{16,40})\.png", tok)
+        img = cards.get(mt[1], "png") if mt else None
+        if not img: raise ApiError(404, "not_found")
+        link = str(b.get("link") or "")[:200]
+        if not link.startswith("https://t.me/"): link = ""
+        try: bot.send_media("sendDocument", "document", u["tg_id"], img, "yangi-yil-story.png", "image/png", link, None)
+        except Exception:
+            import logging; logging.getLogger("sarco").exception("story to chat failed"); raise ApiError(502, "send_failed")
+        return {"ok": True}
     @route("GET", "/api/calendar")
     def _(u, b, m): return svc.calendar(u)
     @route("GET", "/api/forecast")

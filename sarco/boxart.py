@@ -23,6 +23,9 @@ TXT = {
            "pill": "NEW YEAR BOX", "pill_tree": "NEW YEAR TREE", "story_box": "{n}’s box", "story_tree": "{n}’s tree", "secret": "{n} secret letter(s)", "secret0": "Drop me a letter!",
            "tree_sub": "12 questions — how well do you know me?", "tree_sub_n": "{n} friends already decorated it", "link": "Link goes here"},
 }
+TXT["uz"].update({"pill_recap": "MENING {y} MAKTUBLARIM", "recap_title": "{n} ta maktub oldim", "recap_sub": "{f} ta do‘stdan", "recap_sub0": "o‘zimdan o‘zimga", "recap_lab": "MAKTUB", "recap_cta": "Sen ham quti och", "photo_pill": "YANGI YIL TABRIGI", "photo_title": "Yangi yil muborak!", "photo_year": "{y}"})
+TXT["ru"].update({"pill_recap": "МОИ ПИСЬМА {y}", "recap_title": "Получил(а) писем: {n}", "recap_sub": "от друзей: {f}", "recap_sub0": "от самого себя", "recap_lab": "ПИСЕМ", "recap_cta": "Открой и ты ящик", "photo_pill": "НОВОГОДНЯЯ ОТКРЫТКА", "photo_title": "С Новым годом!", "photo_year": "{y}"})
+TXT["en"].update({"pill_recap": "MY {y} LETTERS", "recap_title": "I got {n} letters", "recap_sub": "from {f} friends", "recap_sub0": "from myself", "recap_lab": "LETTERS", "recap_cta": "Get your own box", "photo_pill": "NEW YEAR CARD", "photo_title": "Happy New Year!", "photo_year": "{y}"})
 def tx(lang): return TXT.get(lang) or TXT["uz"]
 
 # ---------------------------------------------------------------- shriftlar
@@ -316,4 +319,23 @@ def story_tree(name, level, friends, lang="uz", site=""):
     T = tx(lang); name = clean_name(name); im = _story_base(random.Random(9)); title = T["story_tree"].format(n=name)
     _story_top(im, T["pill_tree"], title, (T["tree_sub_n"].format(n=friends) if friends else T["tree_sub"]), False, lang, name)
     tr = tree_art(max(0, min(16, level)), 790); _paste_c(im, tr, im.width // 2, 700 + tr.height // 2, glow=(255, 150, 220)); _story_bottom(im, T, site)
+    buf = io.BytesIO(); im.save(buf, "PNG", optimize=True); return buf.getvalue()
+
+
+def story_recap(year, count, friends, initials, name, lang="uz", site=""):
+    """1-yanvar kartochkasi «Mening 2027 maktublarim» (9:16). Ommaviy rasmda do'stlarning faqat bosh harflari ko'rinadi, ismlari yo'q."""
+    T = tx(lang); name = clean_name(name); im = _story_base(random.Random(27))
+    _story_top(im, T["pill_recap"].format(y=year), T["recap_title"].format(n=count), (T["recap_sub"].format(f=friends) if friends else T["recap_sub0"]), True, lang, name)
+    _glass(im, (110, 640, 970, 1370), 56, fill=26, line=70); d = ImageDraw.Draw(im, "RGBA")
+    for (x, y, sz, a) in ((170, 640, 120, -18), (930, 660, 130, 16), (150, 1360, 100, 14), (940, 1350, 110, -12)): _paste_c(im, _mini_envelope(sz, a), x, y)
+    d = ImageDraw.Draw(im, "RGBA"); num = str(count); nf, _ = _fit(d, num, lambda z: font(z, "ExtraBold"), 700, 330, 120)
+    _glow_text(im, (540, 700), num, nf, GOLD, glow=(255, 217, 138), strength=90, blur=22); d = ImageDraw.Draw(im, "RGBA")
+    d.text((540, 1090), T["recap_lab"], font=font(40, "Bold"), fill=(205, 189, 242), anchor="mm")
+    ini = [clean_name(c, default="•", limit=1) for c in (initials or [])][:6]
+    if ini:
+        r = 54; gap = 20; total = len(ini) * 2 * r + (len(ini) - 1) * gap; x = 540 - total / 2 + r
+        for i, c in enumerate(ini):
+            d.ellipse((x - r - 4, 1215 - r - 4, x + r + 4, 1215 + r + 4), fill=(255, 255, 255, 60)); d.ellipse((x - r, 1215 - r, x + r, 1215 + r), fill=COL6[i % 6] + (255,))
+            d.text((x, 1218), c, font=font(52, "ExtraBold"), fill=(42, 10, 94), anchor="mm"); x += 2 * r + gap
+    d.text((540, 1470), T["recap_cta"], font=font(40, "Bold"), fill=WHITE, anchor="mm"); _story_bottom(im, T, site)
     buf = io.BytesIO(); im.save(buf, "PNG", optimize=True); return buf.getvalue()

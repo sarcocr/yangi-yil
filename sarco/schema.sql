@@ -29,3 +29,8 @@ CREATE TABLE IF NOT EXISTS reminder_log(user_id INTEGER NOT NULL REFERENCES user
 CREATE TABLE IF NOT EXISTS box_letters(id INTEGER PRIMARY KEY, owner_id INTEGER NOT NULL REFERENCES users(id), sender_id INTEGER NOT NULL REFERENCES users(id),
   text TEXT NOT NULL, created_at TEXT NOT NULL, reported INTEGER NOT NULL DEFAULT 0);
 CREATE INDEX IF NOT EXISTS ix_box_owner ON box_letters(owner_id);
+
+CREATE TABLE IF NOT EXISTS box_groups(id INTEGER PRIMARY KEY, owner_id INTEGER NOT NULL REFERENCES users(id), name TEXT NOT NULL, code TEXT NOT NULL UNIQUE, created_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS box_group_members(group_id INTEGER NOT NULL REFERENCES box_groups(id), user_id INTEGER NOT NULL REFERENCES users(id), joined_at TEXT NOT NULL, PRIMARY KEY(group_id,user_id));
+CREATE TABLE IF NOT EXISTS box_group_letters(id INTEGER PRIMARY KEY, group_id INTEGER NOT NULL REFERENCES box_groups(id), sender_id INTEGER NOT NULL REFERENCES users(id), text TEXT NOT NULL, created_at TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS ix_bgl_group ON box_group_letters(group_id);
