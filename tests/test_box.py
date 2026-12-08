@@ -120,11 +120,11 @@ class BotFlow(unittest.TestCase):
         last = self.sent("sendMessage")[-1]; self.assertIn("Aziz", last["text"]); b = last["reply_markup"]["inline_keyboard"][0][0]; self.assertEqual(b["web_app"]["url"], f"https://sarco.example/?box={code}")
     def test_own_link_and_mybox_and_garbage_payload(self):
         owner = self.svc.login({"id": 1, "first_name": "Aziz"}); code = self.svc.my_box(owner)["code"]; self.start(1, "Aziz", code); self.assertIn("o‘z qutingiz", self.sent("sendMessage")[-1]["text"])
-        self.start(3, "Vali", "mybox"); self.assertEqual(self.sent("sendMessage")[-1]["reply_markup"]["inline_keyboard"][0][0]["web_app"]["url"], "https://sarco.example/#box")
+        self.start(3, "Vali", "mybox"); self.assertEqual(self.sent("sendMessage")[-1]["reply_markup"]["inline_keyboard"][0][0]["web_app"]["url"], "https://sarco.example/?go=box")
         n = len(fake_tg.FakeTG.sent); self.start(4, "X", "box_../../etc"); self.assertGreaterEqual(len(fake_tg.FakeTG.sent), n)    # buzuq yuklama: hech narsa qulamaydi
     def test_new_letter_notification_and_open_notice(self):
         a, b = self.svc.login({"id": 1, "first_name": "Aziz"}), self.svc.login({"id": 2, "first_name": "Laylo"}); self.svc.box_send(b, self.svc.my_box(a)["code"], "salom")
-        self.bot.flush_outbox(); m = self.sent("sendMessage")[-1]; self.assertEqual(m["chat_id"], 1); self.assertIn("yangi maktub", m["text"]); self.assertEqual(m["reply_markup"]["inline_keyboard"][0][0]["web_app"]["url"], "https://sarco.example/#box")
+        self.bot.flush_outbox(); m = self.sent("sendMessage")[-1]; self.assertEqual(m["chat_id"], 1); self.assertIn("yangi maktub", m["text"]); self.assertEqual(m["reply_markup"]["inline_keyboard"][0][0]["web_app"]["url"], "https://sarco.example/?go=box")
         self.svc.now = Clock(datetime(2026, 12, 31, 19, 0, 5, tzinfo=timezone.utc)); fake_tg.FakeTG.sent.clear()
         self.assertEqual(self.bot.box_open_tick(), 1); self.assertIn("ochildi", self.sent("sendMessage")[-1]["text"]); self.assertEqual(self.bot.box_open_tick(), 0)
 

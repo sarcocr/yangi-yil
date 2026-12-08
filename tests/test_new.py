@@ -119,6 +119,10 @@ class BotNew(unittest.TestCase):
             self.bot.handle({"update_id": 4, "inline_query": {"id": "iq2", "from": {"id": 9, "first_name": "Ali"}, "query": "p_yoq-token-1234567890", "offset": ""}}); self.assertEqual(self.sent("answerInlineQuery")[-1]["results"], [])   # eskirgan/noma'lum -> bo'sh
             self.bot.handle({"update_id": 5, "inline_query": {"id": "iq3", "from": {"id": 9, "first_name": "Ali"}, "query": "salom", "offset": ""}}); self.assertEqual(self.sent("answerInlineQuery")[-1]["results"], [])
         finally: fake_tg.FakeTG.inline = False
+    def test_menu_web_app_buttons_open_their_own_section(self):
+        urls = {b["text"]: b["web_app"]["url"] for r in self.bot.menu("uz")["inline_keyboard"] for b in r if "web_app" in b}
+        self.assertEqual(sorted(u.split("go=")[1] for u in urls.values()), ["box", "game", "me", "res", "tree"])
+        self.assertTrue(all(u.startswith("https://sarco.example/?go=") for u in urls.values()))                    # Telegram # qismini almashtiradi, shuning uchun ?go=
     def test_photo_cancel_clears_draft(self):
         self.u(8, "Ali"); self.msg(8, text="/rasm"); self.cb(8, "ph:x"); self.assertIsNone(self.svc.draft_get(self.svc._1("SELECT * FROM users WHERE tg_id=8")))
     def test_style_button_without_photo_is_harmless(self):

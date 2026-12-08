@@ -274,6 +274,7 @@ const b=document.querySelectorAll(".cd b");if(!b.length||!st.time)return;parts(U
 const cv=$("#snow"),cx=cv.getContext("2d");let W,H,F=[];function rs(){W=cv.width=innerWidth;H=cv.height=innerHeight}rs();addEventListener("resize",rs);
 for(let i=0;i<60;i++)F.push({x:Math.random()*W,y:Math.random()*H,r:Math.random()*1.8+.4,v:Math.random()*.5+.2,o:Math.random()*.6+.3});
 if(!matchMedia("(prefers-reduced-motion:reduce)").matches)(function a(){cx.clearRect(0,0,W,H);for(const f of F){f.y+=f.v;f.x+=Math.sin(f.y/40)*.3;if(f.y>H){f.y=-5;f.x=Math.random()*W}cx.fillStyle=`rgba(255,255,255,${f.o})`;cx.beginPath();cx.arc(f.x,f.y,f.r,0,7);cx.fill()}requestAnimationFrame(a)})();
-{const h=location.hash.slice(1);if(R[h])cur=h}
-load().then(()=>{if(st.grpCode&&st.me){const c=st.grpCode;st.grpCode=null;openGroup(c)}else if(st.boxCode&&st.me){const c=st.boxCode;st.boxCode=null;openWrite(c)}else if(location.hash==="#box"||location.hash==="#wish")openBox();if(cur==="invite")go("invite");else if(["wish","res","home","region","tree","top","cal","fore"].includes(cur))go(cur)});
+/* Telegram web_app tugmalari: ?go=tree|game|res|me|box (Telegram # qismini o'zi almashtiradi, shuning uchun so'rov parametri ishlatiladi) */
+const GP=new URLSearchParams(location.search).get("go")||"";{const h=location.hash.slice(1);if(R[h])cur=h;if(R[GP])cur=GP}
+load().then(()=>{if(st.grpCode&&st.me){const c=st.grpCode;st.grpCode=null;openGroup(c)}else if(st.boxCode&&st.me){const c=st.boxCode;st.boxCode=null;openWrite(c)}else if(location.hash==="#box"||location.hash==="#wish"||GP==="box"||GP==="wish")openBox();if(cur==="invite")go("invite");else if(["wish","res","home","region","tree","top","cal","fore"].includes(cur))go(cur)});
 </script></body></html>

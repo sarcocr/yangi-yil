@@ -26,7 +26,7 @@ class RemindTests(unittest.TestCase):
     def test_three_different_reminders_a_day_each_sent_once(self):
         self.at(9); self.assertEqual(self.tick()[0], 0)                               # before the first slot
         self.at(11, 5); n, ms = self.tick(); self.assertEqual(n, 3); self.assertTrue(all("Archangizni bezatishni unutmang" in m["text"] for m in ms))
-        self.assertEqual(ms[0]["reply_markup"]["inline_keyboard"][0][0]["web_app"]["url"], "https://my-app.example/#tree")
+        self.assertEqual(ms[0]["reply_markup"]["inline_keyboard"][0][0]["web_app"]["url"], "https://my-app.example/?go=tree")
         self.at(11, 40); self.assertEqual(self.tick()[0], 0)                          # same slot again: nobody gets it twice
         self.at(14); self.assertEqual(self.tick()[0], 0)                              # between slots
         self.at(16, 10); n, ms = self.tick(); self.assertEqual(n, 3); self.assertTrue(all("hali hech kim bezamadi" in m["text"] for m in ms))

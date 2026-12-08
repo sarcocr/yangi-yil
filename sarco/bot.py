@@ -125,8 +125,8 @@ class Bot:
     def menu(self, lang, code=None):
         t = T[lang]; w = lambda text, path: {"text": text, "web_app": {"url": f"{self.web}/{path}"}}
         if not self.web.startswith("https://"): w = lambda text, path: {"text": text, "callback_data": "soon"}  # Telegram requires https for web_app
-        return {"inline_keyboard": [[w(t["tree"], "#tree")], [w(t["game"], "#game"), {"text": t["card"], "callback_data": "cf:new"}], [w(t["wish"], "#box"), w(t["res"], "#res")], [{"text": ex(lang)["ph_btn"], "callback_data": "ph:new"}],
-                [w(t["me"], "#me"), {"text": t["lang"], "callback_data": "lang"}], [{"text": t["help"], "callback_data": "help"}]]}
+        return {"inline_keyboard": [[w(t["tree"], "?go=tree")], [w(t["game"], "?go=game"), {"text": t["card"], "callback_data": "cf:new"}], [w(t["wish"], "?go=box"), w(t["res"], "?go=res")], [{"text": ex(lang)["ph_btn"], "callback_data": "ph:new"}],
+                [w(t["me"], "?go=me"), {"text": t["lang"], "callback_data": "lang"}], [{"text": t["help"], "callback_data": "help"}]]}
     @property
     def LANGS(self): return self.langs()
 
@@ -148,10 +148,10 @@ class Bot:
         t = bx(lang)
         if code.startswith("grp_"): return self.group_intro(chat, u, lang, code)
         if code == "mybox":
-            self.api("sendMessage", chat_id=chat, text=t["m_intro"], reply_markup={"inline_keyboard": [[self._web_btn(t["m_btn"], "#box")]]}); return
+            self.api("sendMessage", chat_id=chat, text=t["m_intro"], reply_markup={"inline_keyboard": [[self._web_btn(t["m_btn"], "?go=box")]]}); return
         o = self.svc._1("SELECT id, first_name FROM users WHERE box_code=? AND blocked=0", code)
         if not o: return
-        if o["id"] == u["id"]: self.api("sendMessage", chat_id=chat, text=t["w_self"], reply_markup={"inline_keyboard": [[self._web_btn(t["m_btn"], "#box")]]}); return
+        if o["id"] == u["id"]: self.api("sendMessage", chat_id=chat, text=t["w_self"], reply_markup={"inline_keyboard": [[self._web_btn(t["m_btn"], "?go=box")]]}); return
         if not self.svc.box_locked(): self.api("sendMessage", chat_id=chat, text=t["w_open"]); return
         self.api("sendMessage", chat_id=chat, text=t["w_intro"].format(n=o["first_name"] or ""), reply_markup={"inline_keyboard": [[self._web_btn(t["w_btn"], f"?box={code}")]]})
 
@@ -265,9 +265,9 @@ class Bot:
         for n in self.svc.outbox():
             u = self.svc._1("SELECT lang FROM users WHERE tg_id=?", n["tg_id"]); lang = u["lang"] if u else "uz"; p = json.loads(n["payload"])
             kw = {}
-            if n["kind"] == "box_letter": text = bx(lang)["new"].format(n=p.get("count", 1)); kw["reply_markup"] = {"inline_keyboard": [[self._web_btn(bx(lang)["new_btn"], "#box")]]}
+            if n["kind"] == "box_letter": text = bx(lang)["new"].format(n=p.get("count", 1)); kw["reply_markup"] = {"inline_keyboard": [[self._web_btn(bx(lang)["new_btn"], "?go=box")]]}
             elif n["kind"] == "box_thanks": text = ex(lang)["thanks"].format(n=p.get("from", "") or "…")
-            elif n["kind"] == "group_letter": text = ex(lang)["grp_new"].format(g=p.get("name", ""), n=p.get("count", 1)); kw["reply_markup"] = {"inline_keyboard": [[self._web_btn(ex(lang)["grp_btn"], "#box")]]}
+            elif n["kind"] == "group_letter": text = ex(lang)["grp_new"].format(g=p.get("name", ""), n=p.get("count", 1)); kw["reply_markup"] = {"inline_keyboard": [[self._web_btn(ex(lang)["grp_btn"], "?go=box")]]}
             else: text = T[lang]["n_friend"].format(f=p.get("friend", ""), s=p.get("score", 0)) if n["kind"] == "friend_finished" else T[lang]["n_reward"]
             try: self.api("sendMessage", chat_id=n["tg_id"], text=text, **kw); self.svc.mark_sent(n["id"])
             except urllib.error.HTTPError as e:
@@ -282,10 +282,10 @@ class Bot:
         lang = r["lang"] if r["lang"] in REM else "uz"; x = REM[lang]; un = self.get_username(); code = r.get("code") or ""
         share = f"https://t.me/share/url?url={quote(f'https://t.me/{un}?start=tree_{code}', safe='')}&text={quote(x['invite'], safe='')}" if (un and code) else ""
         off = [{"text": x["off"], "callback_data": "rem:off"}]
-        if slot == 0: text, rows = x["r1"], [[self._web_btn(x["r1_btn"], "#tree")]]
+        if slot == 0: text, rows = x["r1"], [[self._web_btn(x["r1_btn"], "?go=tree")]]
         elif slot == 1:
             text = x["r2"] if not r.get("friends") else x["r2b"].format(n=r["friends"])
-            rows = [[{"text": x["r2_btn"], "url": share}] if share else [self._web_btn(x["r2_btn"], "#tree")]]
+            rows = [[{"text": x["r2_btn"], "url": share}] if share else [self._web_btn(x["r2_btn"], "?go=tree")]]
         else: text, rows = x["r3"], [[{"text": x["r3_btn"], "callback_data": "cf:new"}]]
         try: self.api("sendMessage", chat_id=r["tg_id"], text=text, reply_markup={"inline_keyboard": rows + [off]})
         except urllib.error.HTTPError as e:
@@ -311,7 +311,7 @@ class Bot:
         sent = 0
         for r in self.svc.box_open_batch(limit=100):
             t = bx(r["lang"])
-            try: self.api("sendMessage", chat_id=r["tg_id"], text=t["opened"].format(n=r["count"]), reply_markup={"inline_keyboard": [[self._web_btn(t["opened_btn"], "#box")]]}); sent += 1
+            try: self.api("sendMessage", chat_id=r["tg_id"], text=t["opened"].format(n=r["count"]), reply_markup={"inline_keyboard": [[self._web_btn(t["opened_btn"], "?go=box")]]}); sent += 1
             except urllib.error.HTTPError: pass       # botni bloklagan: qayta urinmaymiz
             except Exception: log.exception("box open notice failed")
             time.sleep(0.04)
@@ -322,7 +322,7 @@ class Bot:
         sent = 0
         for r in self.svc.box_eve_batch(limit=100):
             x = ex(r["lang"])
-            try: self.api("sendMessage", chat_id=r["tg_id"], text=(x["eve"].format(n=r["count"]) if r["count"] else x["eve0"]), reply_markup={"inline_keyboard": [[self._web_btn(x["eve_btn"], "#box")]]}); sent += 1
+            try: self.api("sendMessage", chat_id=r["tg_id"], text=(x["eve"].format(n=r["count"]) if r["count"] else x["eve0"]), reply_markup={"inline_keyboard": [[self._web_btn(x["eve_btn"], "?go=box")]]}); sent += 1
             except urllib.error.HTTPError: pass
             except Exception: log.exception("box eve notice failed")
             time.sleep(0.04)
