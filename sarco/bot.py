@@ -40,7 +40,7 @@ class Bot:
         self.web = w if w.startswith("https://") or w.startswith("http://") else ("https://" + w if w else "")
         self.stop = threading.Event(); self.photo_id = None
         self.cards = None            # CardStore (set by the HTTP server): public, expiring copies of cards for Telegram's share dialog
-        self.username = ""; self.clock = now_utc
+        self.username = ""; self._inline = False; self.clock = now_utc
         hours = [int(x) for x in os.environ.get("REMIND_HOURS", "11,16,20").replace(";", ",").split(",") if x.strip().isdigit() and 0 <= int(x) <= 23][:3]
         self.remind_hours = hours or [11, 16, 20]                     # Asia/Tashkent local hours, at most 3 a day
         self.remind_until = new_year_unlock(svc.unlock_at.year + 1) + timedelta(days=1)   # stop after New Year's day
@@ -93,8 +93,29 @@ class Bot:
         if not self.username:
             try:
                 me = self.api("getMe"); self.username = me.get("username", "") if isinstance(me, dict) else ""
+                self._inline = bool(isinstance(me, dict) and me.get("supports_inline_queries"))
             except Exception: pass
         return self.username
+
+    def inline_enabled(self):
+        """@BotFather'da /setinline yoqilgan bo'lsa True (getMe -> supports_inline_queries). Yoqilmagan bo'lsa «ulashish» eski usulda (havola) ishlaydi."""
+        self.get_username(); return bool(self._inline)
+
+    def share_token(self, jpg: bytes, kind):
+        """Tabrikning 24 soatlik ochiq JPEG nusxasi + «switch_inline_query» uchun matn (kind: p = rasmli tabrik, c = boshqa tabriklar). Imkon bo'lmasa None."""
+        if self.cards is None or not self.web.startswith("https://") or not self.inline_enabled(): return None
+        return f"{kind}_{self.cards.put(jpg, 'jpg')}"
+
+    def on_inline(self, q):
+        """Do'st chatini tanlagach tabrik rasmi + pastida «Siz ham yasang» tugmasi (bosilsa — botga olib boradi) yuboriladi."""
+        m = re.fullmatch(r"([pc])_([A-Za-z0-9_-]{16,40})", (q.get("query") or "").strip()); res = []
+        if m and self.cards is not None and self.web.startswith("https://") and self.cards.get(m[2], "jpg"):
+            try: lang = self._user(q["from"])["lang"]
+            except Exception: lang = "uz"
+            x = ex(lang); un = self.get_username(); url = f"{self.web}/card/{m[2]}.jpg"
+            if un: res = [{"type": "photo", "id": m[2], "photo_url": url, "thumbnail_url": url, "photo_width": 1080, "photo_height": 1920, "caption": x["inl_cap"],
+                           "reply_markup": {"inline_keyboard": [[{"text": x["ph_make" if m[1] == "p" else "cf_make"], "url": f"https://t.me/{un}"}]]}}]
+        self.api("answerInlineQuery", inline_query_id=q["id"], results=res, cache_time=0, is_personal=True)
 
     def share_markup(self, lang, image_url, text=""):
         from urllib.parse import quote
@@ -160,6 +181,7 @@ class Bot:
     def handle(self, upd):
         if "message" in upd: self.on_message(upd["message"])
         elif "callback_query" in upd: self.on_callback(upd["callback_query"])
+        elif "inline_query" in upd: self.on_inline(upd["inline_query"])
         elif "poll" in upd: self.mm.on_poll(upd["poll"])
 
     def _user(self, frm):
@@ -336,9 +358,9 @@ class Bot:
         off = 0
         while not self.stop.is_set():
             try:
-                for upd in self.api("getUpdates", offset=off, timeout=25, allowed_updates=["message", "callback_query", "poll"]):
+                for upd in self.api("getUpdates", offset=off, timeout=25, allowed_updates=["message", "callback_query", "inline_query", "poll"]):
                     off = upd["update_id"] + 1
-                    frm = (upd.get("message") or upd.get("callback_query") or {}).get("from") or {}
+                    frm = (upd.get("message") or upd.get("callback_query") or upd.get("inline_query") or {}).get("from") or {}
                     shards[int(frm.get("id", 0)) % len(shards)].submit(self._dispatch, upd)
                 self.flush_outbox(); self.fails = 0
             except urllib.error.HTTPError as e:

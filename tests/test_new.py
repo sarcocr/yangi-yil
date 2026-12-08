@@ -106,6 +106,19 @@ class BotNew(unittest.TestCase):
         self.cb(5, "ph:d:gold"); d = self.sent("sendDocument"); self.assertEqual(len(d), 1); self.assertTrue(d[-1]["_png"])
         k = len(self.sent("sendPhoto")); self.cb(5, "ph:b"); self.assertIsNone(self.svc.draft_get(self.svc._1("SELECT * FROM users WHERE tg_id=5")))       # bosh oynaga qaytish
         self.assertGreater(len(self.sent("sendPhoto")), k)
+    def test_share_goes_with_make_your_own_button_via_inline_mode(self):
+        from sarco.server import CardStore
+        fake_tg.FakeTG.inline = True
+        try:
+            self.bot.cards = CardStore(tempfile.mkdtemp()); self.bot.username = ""; self.u(9, "Ali")
+            self.msg(9, text="/rasm"); self.msg(9, text="Madina"); self.msg(9, photo=[{"file_id": "big"}]); self.cb(9, "ph:s:violet")
+            btn = self.sent("sendPhoto")[-1]["reply_markup"]["inline_keyboard"][0][0]; q = btn["switch_inline_query"]; self.assertTrue(q.startswith("p_"))       # ulashish = inline
+            self.bot.handle({"update_id": 3, "inline_query": {"id": "iq1", "from": {"id": 9, "first_name": "Ali"}, "query": q, "offset": ""}})
+            a = self.sent("answerInlineQuery")[-1]; r = a["results"][0]; self.assertEqual(r["type"], "photo"); self.assertTrue(r["photo_url"].startswith("https://sarco.example/card/") and r["photo_url"].endswith(".jpg"))
+            self.assertEqual(r["reply_markup"]["inline_keyboard"][0][0]["url"], "https://t.me/SarcoBot"); self.assertIn("rasmli", r["reply_markup"]["inline_keyboard"][0][0]["text"].lower())
+            self.bot.handle({"update_id": 4, "inline_query": {"id": "iq2", "from": {"id": 9, "first_name": "Ali"}, "query": "p_yoq-token-1234567890", "offset": ""}}); self.assertEqual(self.sent("answerInlineQuery")[-1]["results"], [])   # eskirgan/noma'lum -> bo'sh
+            self.bot.handle({"update_id": 5, "inline_query": {"id": "iq3", "from": {"id": 9, "first_name": "Ali"}, "query": "salom", "offset": ""}}); self.assertEqual(self.sent("answerInlineQuery")[-1]["results"], [])
+        finally: fake_tg.FakeTG.inline = False
     def test_photo_cancel_clears_draft(self):
         self.u(8, "Ali"); self.msg(8, text="/rasm"); self.cb(8, "ph:x"); self.assertIsNone(self.svc.draft_get(self.svc._1("SELECT * FROM users WHERE tg_id=8")))
     def test_style_button_without_photo_is_harmless(self):

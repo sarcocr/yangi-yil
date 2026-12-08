@@ -153,9 +153,10 @@ class CardFlow:
 
     def _strip_final(self, chat, u, d):
         """An older card keeps only its 'send' button (so it can still be shared); the editing buttons would act on a different card."""
-        mid, url = d.get("fmsg"), d.get("fshare")
-        if mid and url:
-            try: self.api("editMessageReplyMarkup", chat_id=chat, message_id=mid, reply_markup=_kb([[{"text": self.L(u)["share"], "url": url}]]))
+        mid, btn = d.get("fmsg"), d.get("fshare")
+        if isinstance(btn, str) and btn: btn = {"text": self.L(u)["share"], "url": btn}     # eski qoralamalar: faqat havola saqlangan
+        if mid and btn:
+            try: self.api("editMessageReplyMarkup", chat_id=chat, message_id=mid, reply_markup=_kb([[btn]]))
             except Exception: pass
 
     def _share_url(self, d, img_png):
@@ -166,17 +167,23 @@ class CardFlow:
         if not link: return ""
         return f"https://t.me/share/url?url={quote(link, safe='')}&text={quote(L_text[:200], safe='')}"
 
+    def _share_btn(self, u, d, im, png):
+        """«Yuborish» tugmasi: inline rejim yoqilgan bo'lsa tabrik + pastida «Siz ham yasang» tugmasi bilan ketadi; bo'lmasa oddiy havola."""
+        tok = self.bot.share_token(self._jpeg(im, 90), "c"); L = self.L(u)
+        if tok: return {"text": L["share"], "switch_inline_query": tok}
+        url = self._share_url(d, png); return {"text": L["share"], "url": url} if url else None
+
     def _final(self, chat, u, d):
         L = self.L(u); d["lang"] = u["lang"]; self._typing(chat); self._drop(chat, d); self._strip_final(chat, u, d)
         try:
             im = self._render(u, d); png = io.BytesIO(); im.save(png, "PNG")
         except Exception:
             log.exception("card render failed"); self.api("sendMessage", chat_id=chat, text=L["fail"]); return
-        url = self._share_url(d, png.getvalue()); un = self.bot.get_username()
+        btn = self._share_btn(u, d, im, png.getvalue()); un = self.bot.get_username()
         cap = L["final"] + ("\n\n" + L["final_link"].format(link=f"t.me/{un}") if un else "")
-        rows = ([[{"text": L["share"], "url": url}]] if url else []) + [[_b(L["again"], "cf:again"), _b(L["edit"], "cf:edit")], [_b(L["new"], "cf:new"), _b(L["file"], "cf:file")]]
+        rows = ([[btn]] if btn else []) + [[_b(L["again"], "cf:again"), _b(L["edit"], "cf:edit")], [_b(L["new"], "cf:new"), _b(L["file"], "cf:file")]]
         r = self.bot.send_media("sendPhoto", "photo", chat, self._jpeg(im, 90), "tabrik.jpg", "image/jpeg", cap, _kb(rows))
-        d.update(step="final", final=True, fmsg=_mid(r), fshare=url); self._save(u, d)
+        d.update(step="final", final=True, fmsg=_mid(r), fshare=btn); self._save(u, d)
 
     def _next(self, chat, u, d, cur):
         if d.get("final"): return self._final(chat, u, d)

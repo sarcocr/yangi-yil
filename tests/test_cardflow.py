@@ -44,6 +44,18 @@ class CardFlowTests(unittest.TestCase):
         self.assertTrue(self.last_kb()[0][0]["url"].startswith("https://t.me/share/url?url="))
         self.assertEqual(self.svc.draft_get(self.svc.login({"id": 7, "first_name": "Ali"}))["design"], TEMPLATE_ORDER[5])
 
+    def test_send_button_uses_inline_mode_when_enabled(self):
+        import tempfile
+        from sarco.server import CardStore
+        FakeTG.inline = True
+        try:
+            self.mk(); self.bot.cards = CardStore(tempfile.mkdtemp()); self.full_flow()
+            q = self.last_kb()[0][0]["switch_inline_query"]; self.assertTrue(q.startswith("c_"))
+            self.bot.handle({"update_id": 9, "inline_query": {"id": "iq", "from": {"id": 7, "first_name": "Ali"}, "query": q, "offset": ""}})
+            r = self.calls("answerInlineQuery")[-1]["results"][0]; self.assertTrue(r["photo_url"].endswith(".jpg")); self.assertIn("o‘z tabrigingizni", r["reply_markup"]["inline_keyboard"][0][0]["text"])
+            self.assertEqual(r["reply_markup"]["inline_keyboard"][0][0]["url"], "https://t.me/SarcoBot")
+        finally: FakeTG.inline = False
+
     def test_menu_button_and_command_start_builder(self):
         self.tap("new"); self.assertEqual(len(self.calls("sendMessage")), 1)
         FakeTG.sent.clear(); self.say("/tabrik"); self.assertIn("Tabriknoma kimga?", self.calls("sendMessage")[-1]["text"])

@@ -35,3 +35,9 @@ Imlo tekshiruvi qoidalarga asoslangan (apostrof, tinish belgilari, ma'lum xatola
 - **💌 1-yanvardan keyin**: har bir maktub ostida «❤️ Rahmat» (yozuvchiga xabar boradi) va «📷 Mening 2027 maktublarim» story kartochkasi (do'stlar ismi emas, faqat bosh harflari).
 - **👥 Guruh qutisi** (sinf, jamoa, oila): quti oynasidan yaratiladi (har kimga ko'pi bilan 5 ta). Havola `?start=grp_…`; har kim ko'pi bilan 3 ta maktub yozadi; 1-yanvar 00:00 da guruh a'zolariga ochiladi, ungacha faqat son va bosh harflar.
 - **⏰ 31-dekabr eslatmasi**: «Qutingiz bugun tunda ochiladi» (bir martadan; `notif` yoqilgan, quti ochgan foydalanuvchilarga).
+
+## Tabrikni do'stga ulashish («Siz ham yasang» tugmasi bilan)
+- «📤 Dostga ulashish» / «📤 Yuborish» bosilganda do'st chatini tanlanadi va **tabrik rasmi** yuboriladi, rasm tagida tugma bo'ladi: rasmli tabrik uchun «🖼 Siz ham rasmli tabrik yasang», boshqa tabriklar uchun «🎁 Siz ham o'z tabrigingizni yasang». Tugma bosilsa — bot ochiladi.
+- Buning uchun **@BotFather → /setinline** ni yoqing (bot nomini tanlang, istalgan placeholder yozing), keyin botni qayta ishga tushiring. Yoqilmagan bo'lsa, ulashish eski usulda (rasm havolasi) ishlaydi, hech narsa buzilmaydi.
+- Ulashilgan rasm serverda 24 soat saqlanadi (`/card/<token>.jpg`); undan keyin tugma bo'sh natija qaytaradi.
+

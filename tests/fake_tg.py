@@ -3,7 +3,7 @@ import json, re, threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 class FakeTG(BaseHTTPRequestHandler):
-    sent = []; fail403 = set(); counter = 0
+    sent = []; fail403 = set(); counter = 0; inline = False
     def log_message(self, *a): pass
     def do_POST(self):
         raw = self.rfile.read(int(self.headers["Content-Length"])); method = self.path.rsplit("/", 1)[1]
@@ -17,7 +17,7 @@ class FakeTG(BaseHTTPRequestHandler):
             self.send_response(403); self.end_headers(); self.wfile.write(b'{"ok":false}'); return
         FakeTG.counter += 1; FakeTG.sent.append((method, body))
         res = {"message_id": FakeTG.counter, "photo": [{"file_id": "x"}]}
-        if method == "getMe": res = {"username": "SarcoBot"}
+        if method == "getMe": res = {"username": "SarcoBot", "supports_inline_queries": FakeTG.inline}
         if method == "savePreparedInlineMessage": res = {"id": "prep123"}
         out = json.dumps({"ok": True, "result": res}).encode()
         self.send_response(200); self.send_header("Content-Length", str(len(out))); self.end_headers(); self.wfile.write(out)

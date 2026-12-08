@@ -1,7 +1,7 @@
 """Bot ichida rasmli tabrik: tugma yoki /rasm -> «Tabrik kimga?» (ism) -> selfi -> uslub tugmalari -> 9:16 rasm.
 Rasm tagida: Dostga ulashish, Uslubni o'zgartirish, Fayl sifatida yuklash, Oldingi sahifaga qaytish (bosh menyu).
 Holat card_drafts jadvalida (restartda yo'qolmaydi): ph_name -> ph_wait -> ph_have."""
-import logging, threading
+import io, logging, threading
 from urllib.parse import quote
 from . import photocard as PC
 from .cardflow import NAME_OK
@@ -24,8 +24,15 @@ class PhotoFlow:
         link = self._link()
         if self.bot.cards is not None and self.bot.web.startswith("https://"): link = f"{self.bot.web}/card/{self.bot.cards.put(png)}.png"
         return f"https://t.me/share/url?url={quote(link, safe='')}&text={quote(ex(lang)['ph_share_text'][:200], safe='')}" if link else ""
+    def _share_btn(self, lang, png):
+        """Ulashish: inline rejim yoqilgan bo'lsa — rasm + pastida «Siz ham rasmli tabrik yasang» tugmasi bilan; bo'lmasa oddiy havola."""
+        from PIL import Image
+        x = ex(lang); b = io.BytesIO(); Image.open(io.BytesIO(png)).convert("RGB").save(b, "JPEG", quality=90, optimize=True)
+        tok = self.bot.share_token(b.getvalue(), "p")
+        if tok: return {"text": x["ph_share"], "switch_inline_query": tok}
+        url = self._share_url(png, lang); return {"text": x["ph_share"], "url": url} if url else None
     def _result_kb(self, lang, style, png):
-        x = ex(lang); url = self._share_url(png, lang); first = ([{"text": x["ph_share"], "url": url}] if url else []) + [{"text": x["ph_restyle"], "callback_data": "ph:r"}]
+        x = ex(lang); sb = self._share_btn(lang, png); first = ([sb] if sb else []) + [{"text": x["ph_restyle"], "callback_data": "ph:r"}]
         return {"inline_keyboard": [first, [{"text": x["ph_doc"], "callback_data": "ph:d:" + style}, {"text": x["ph_back"], "callback_data": "ph:b"}]]}
 
     def start(self, chat, u):
