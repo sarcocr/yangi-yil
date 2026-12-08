@@ -28,7 +28,7 @@ class Fake(BaseHTTPRequestHandler):
         if method == "getChatMemberCount": res = 1234
         out = json.dumps({"ok": True, "result": res}).encode(); self.send_response(200); self.send_header("Content-Length", str(len(out))); self.end_headers(); self.wfile.write(out)
 
-T0 = datetime(2026, 12, 8, 7, 0, tzinfo=TASHKENT)        # 09:00 slotdan 2 soat oldin; Yangi yilgacha 24 kun
+T0 = datetime(2026, 12, 8, 7, 0, tzinfo=TASHKENT)        # 09:00 slotdan 2 soat oldin; Yangi yilgacha 23 kun
 def cb(uid, data, chat=None, mid=9, cid="c1"): return {"update_id": 1, "callback_query": {"id": cid, "from": {"id": uid, "first_name": "X"}, "message": {"message_id": mid, "chat": {"id": chat or uid}}, "data": data}}
 def msg(uid, text): return {"update_id": 1, "message": {"message_id": 1, "chat": {"id": uid, "type": "private"}, "from": {"id": uid, "first_name": "U"}, "text": text}}
 
@@ -63,33 +63,40 @@ class ContentTests(unittest.TestCase):
         self.assertGreaterEqual(checks.similarity(a, a), .99); self.assertGreaterEqual(checks.similarity(a, a.replace("hamisha", "doim")), .6); self.assertLess(checks.similarity(a, texts.FACT[0]), .3)
         errs, _ = checks.run(dict(kind="wish", text=a, design="x", for_date="2026-12-08"), 24, [a], None); self.assertTrue(any("takror" in e for e in errs))
     def test_date_and_topic_checks(self):
-        ok = dict(kind="countdown", text="🎄 Yangi yilgacha 24 kun qoldi!", design=None, for_date="2026-12-08"); self.assertEqual(checks.run(ok, 24, [], None)[0], [])
+        ok = dict(kind="countdown", text="🎄 Yangi yilgacha 23 kun qoldi!", design=None, for_date="2026-12-08"); self.assertEqual(checks.run(ok, 23, [], None)[0], [])
         self.assertTrue(any("sana" in e for e in checks.run(ok, 25, [], None)[0]))
-        self.assertTrue(any("sana" in e for e in checks.run(dict(ok, kind="wish", text="Yangi yilga 24 kun qoldi"), 24, [], None)[0]))
+        self.assertTrue(any("sana" in e for e in checks.run(dict(ok, kind="wish", text="Yangi yilga 23 kun qoldi"), 23, [], None)[0]))
         self.assertTrue(any("mavzu" in e for e in checks.run(dict(kind="wish", text="Bugun aksiya: arzon telefonlar sotiladi.", design=None, for_date="x"), 24, [], None)[0]))
         self.assertTrue(any("taqiqlangan" in e for e in checks.run(dict(kind="wish", text="Yangi yil bonusi: https://x.uz", design=None, for_date="x"), 24, [], None)[0]))
     def test_countdown_images_for_every_number(self):
         for n in (25, 10, 9, 3, 1):
             im = render_countdown(n); self.assertEqual(im.size, (1254, 1254))
         with tempfile.TemporaryDirectory() as d:
-            p = os.path.join(d, "a.jpg"); render_countdown(24).save(p, "JPEG"); self.assertEqual(checks.check_image(p), [])
+            p = os.path.join(d, "a.jpg"); render_countdown(23).save(p, "JPEG"); self.assertEqual(checks.check_image(p), [])
             Image.new("RGB", (400, 400), (255, 0, 0)).save(os.path.join(d, "b.jpg")); self.assertTrue(checks.check_image(os.path.join(d, "b.jpg")))
     def test_whole_bank_fits_on_cards_without_cutting(self):
+        from sarco.channel import premium
         for kind in ("wish", "fact", "quote", "tip"):
             for i, t in enumerate(texts.POOLS[kind]):
-                ok = False
+                hook, rest = t.split("\n", 1) if kind in ("fact", "tip") and "\n" in t else ("", t); ok = False
                 for fmt in ("square", "portrait"):
-                    try: designs.card_image(dict(template=designs.TEMPLATE_ORDER[i % 12], style="classic", fmt=fmt, head="Tabriklaymiz", title="Yangi yil muborak", body=t, seed=i)); ok = True; break
+                    try: designs.card_image(dict(kind=kind, template=premium.THEME_ORDER[i % 6], style=premium.DECORS[i % 3], fmt=fmt, head="Tabriklaymiz", title="Yangi yil muborak", hook=hook, body=rest, seed=i)); ok = True; break
                     except ValueError: pass
                 self.assertTrue(ok, t)
+    def test_every_theme_and_decor_renders(self):
+        from sarco.channel import premium
+        for th in premium.THEME_ORDER:
+            for dc in premium.DECORS: self.assertEqual(designs.card_image(dict(kind="wish", template=th, style=dc, fmt="portrait", head="X", title="Y", body="Yangi yil muborak!", seed=1)).size, (1080, 1350))
+    def test_old_style_params_still_render(self):
+        im = designs.card_image(dict(template="midnight_gold", style="festive", fmt="square", head="BILASIZMI?", title="Qiziqarli fakt", body="Yangi yil — yangi umid.", seed=3)); self.assertEqual(im.size, (1080, 1080))
     def test_gif_is_animated_and_checked(self):
         with tempfile.TemporaryDirectory() as d:
-            p = designs.render_gif(dict(template="aurora" if False else designs.TEMPLATE_ORDER[3], style="festive", fmt="square", head="Tabriklaymiz", title="Bayram muborak", body=texts.WISH[0], seed=3), os.path.join(d, "a.gif"))
+            p = designs.render_gif(dict(kind="gif", template="aurora", style="garland", fmt="portrait", head="Tabriklaymiz", title="Bayram muborak", body=texts.WISH[0], seed=3), os.path.join(d, "a.gif"))
             self.assertGreaterEqual(Image.open(p).n_frames, 8); self.assertEqual(checks.check_image(p, "animation"), [])
     @unittest.skipUnless(designs.has_ffmpeg(), "ffmpeg yo'q")
     def test_video_is_valid_mp4(self):
         with tempfile.TemporaryDirectory() as d:
-            p = designs.render_video(dict(template=designs.TEMPLATE_ORDER[0], style="classic", fmt="square", head="Tabriklaymiz", title="Bayram muborak", body=texts.WISH[1], seed=3), os.path.join(d, "a.mp4"), secs=2)
+            p = designs.render_video(dict(kind="video", template="midnight", style="moon", fmt="portrait", head="Tabriklaymiz", title="Bayram muborak", body=texts.WISH[1], seed=3), os.path.join(d, "a.mp4"), secs=2)
             self.assertEqual(checks.check_image(p, "video"), []); self.assertEqual(open(p, "rb").read()[4:8], b"ftyp")
 
 class PlanTests(Base):
@@ -102,8 +109,8 @@ class PlanTests(Base):
         self.assertEqual(self.mm.plan(datetime(2026, 12, 8, 19, 0, tzinfo=TASHKENT)) , 2 + 8 + 0)   # 18:00 (hali 3 soat ichida) va 21:00 + keyingi 2 kun
         self.mm.end = datetime(2026, 12, 8).date(); self.mm.db.execute("DELETE FROM mm_posts"); self.assertEqual(self.mm.plan(datetime(2026, 12, 8, 6, 0, tzinfo=TASHKENT)), 4)
     def test_new_year_day_and_after(self):
-        self.assertEqual(self.mm.choose_kind(datetime(2027, 1, 1).date(), 0), "newyear"); self.assertEqual(self.mm.choose_kind(datetime(2026, 12, 31).date(), 0), "countdown"); self.assertEqual(self.mm.choose_kind(datetime(2027, 1, 2).date(), 0), "quote")
-        self.assertEqual(self.mm.days_left(datetime(2026, 12, 8).date()), 24)
+        self.assertEqual(self.mm.choose_kind(datetime(2027, 1, 1).date(), 0), "newyear"); self.assertEqual(self.mm.choose_kind(datetime(2026, 12, 30).date(), 0), "countdown"); self.assertEqual(self.mm.days_left(datetime(2026, 12, 30).date()), 1); self.assertEqual(self.mm.choose_kind(datetime(2026, 12, 31).date(), 0), "newyear"); self.assertEqual(self.mm.choose_kind(datetime(2027, 1, 2).date(), 0), "quote")
+        self.assertEqual(self.mm.days_left(datetime(2026, 12, 8).date()), 23)
     def test_plan_text_lists_posts(self):
         t = self.mm.plan_text(); self.assertIn("Sanoq", t); self.assertIn("Tabrik", t); self.assertIn("09:00", t)
 
@@ -111,14 +118,14 @@ class FlowTests(Base):
     def prepared(self):
         self.mm.tick(self.at(7)); return self.post()
     def test_preview_goes_to_admin_only_and_nothing_is_posted_without_approval(self):
-        r = self.prepared(); self.assertEqual(r["status"], "pending"); self.assertEqual(self.calls("sendPhoto", ADMIN)[0]["caption"].count("24 kun"), 1)
+        r = self.prepared(); self.assertEqual(r["status"], "pending"); self.assertEqual(self.calls("sendPhoto", ADMIN)[0]["caption"].count("23 kun"), 1)
         ctrl = self.calls("sendMessage", ADMIN)[-1]; kb = json.dumps(ctrl["reply_markup"]); self.assertIn(f"mm:ok:{r['id']}", kb); self.assertIn(f"mm:no:{r['id']}", kb); self.assertIn(f"mm:re:{r['id']}", kb); self.assertIn("toza", ctrl["text"])
         self.mm.tick(self.at(9, 5)); self.assertEqual(self.calls("sendPhoto", CH), []); self.assertEqual(self.post()["status"], "pending")
     def test_approve_then_post_goes_to_channel_at_slot_time(self):
         r = self.prepared(); self.bot.handle(cb(ADMIN, f"mm:ok:{r['id']}")); self.assertEqual(self.post()["status"], "approved")
         self.mm.tick(self.at(8, 30)); self.assertEqual(self.calls("sendPhoto", CH), [])            # vaqti hali kelmagan
         self.mm.tick(self.at(9, 0)); ph = self.calls("sendPhoto", CH); self.assertEqual(len(ph), 1)
-        self.assertIn("24 kun", ph[0]["caption"]); self.assertIn("#yangiyil2027", ph[0]["caption"]); kb = json.dumps(ph[0]["reply_markup"]); self.assertIn("mm:l:", kb); self.assertIn("t.me/sarco_bot?start=ch", kb)
+        self.assertIn("23 kun", ph[0]["caption"]); self.assertIn("#yangiyil2027", ph[0]["caption"]); kb = json.dumps(ph[0]["reply_markup"]); self.assertIn("mm:l:", kb); self.assertIn("t.me/sarco_bot?start=ch", kb)
         p = self.post(); self.assertEqual(p["status"], "posted"); self.assertTrue(p["channel_msg_id"]); self.mm.tick(self.at(9, 1)); self.assertEqual(len(self.calls("sendPhoto", CH)), 1)   # ikkinchi marta yuborilmaydi
     def test_post_now_reject_and_regenerate(self):
         r = self.prepared(); self.bot.handle(cb(ADMIN, f"mm:re:{r['id']}")); p = self.post(); self.assertEqual(p["status"], "pending"); self.assertGreater(p["tries"], r["tries"]); self.assertEqual(len(self.calls("sendPhoto", ADMIN)), 2)
@@ -184,7 +191,7 @@ class OtherKindsTests(Base):
         self.assertGreaterEqual(len(set(seen_d)), 10)
     def test_caption_fits_telegram_limit_and_is_spelled_right(self):
         for kind in ("wish", "fact", "quote", "tip", "gif", "video", "countdown", "newyear"):
-            for body in texts.POOLS.get(kind, ["🎄 Yangi yilgacha 24 kun qoldi!"]):
+            for body in texts.POOLS.get(kind, ["🎄 Yangi yilgacha 23 kun qoldi!"]):
                 row = {"id": 5, "kind": kind, "text": body}; c = self.mm.caption(row); self.assertLessEqual(len(c), 1000); self.assertEqual(spell.check(c), [], c)
 
 class CommandAndStatsTests(Base):

@@ -18,7 +18,7 @@ WORD = re.compile(r"[^\W\d_]+(?:[‘’'\-][^\W\d_]+)*", re.U)      # defisli so
 
 def check(text: str) -> list[str]:
     """Muammolar ro'yxati (bo'sh = toza)."""
-    p = []; t = text
+    p = []; t = re.sub(r"</?(?:b|i|u|s|blockquote|code)>", "", text)       # Telegram HTML teglari tekshiruvga xalaqit bermasin
     if re.search(r"([oOgG])['`´ʻʼ’]", t): p.append("o‘/g‘ apostrofi noto‘g‘ri belgi bilan yozilgan")
     if re.search(r"[ \t]{2,}", t): p.append("ortiqcha bo‘shliq")
     if re.search(r" [,.!?;:](?!\.)", t): p.append("tinish belgisidan oldin bo‘shliq")

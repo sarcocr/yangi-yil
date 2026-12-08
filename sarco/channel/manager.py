@@ -2,7 +2,7 @@
 Zanjir: reja (oldindan) -> g'oya/matn -> rasm/GIF/video -> avtomatik tekshiruv -> admin tasdig'i -> kanalga joylash -> statistika -> strategiya.
 Hamma vaqt Asia/Tashkent. Holat SQLite'da (mm_* jadvallari), shuning uchun qayta ishga tushirishdan keyin ham reja saqlanadi.
 Admin buyruqlari: /pause /resume /stats /preview /plan /auto. Bot kanalda ADMIN va «Xabar yuborish» huquqiga ega bo'lishi shart."""
-import json, logging, os, random, tempfile, threading, time, urllib.error
+import html, json, logging, os, random, tempfile, threading, time, urllib.error
 from datetime import date, datetime, timedelta, timezone
 from ..timeutil import TASHKENT, new_year_unlock
 from ..gate import parse_channel, DEFAULT_CHANNEL
@@ -63,7 +63,9 @@ class Manager:
     @property
     def auto(self): return self.kv("auto", "1" if self.auto_default else "0") == "1"
     def now(self): return self.bot.clock()
-    def days_left(self, d): return (self.ny - d).days
+    def days_left(self, d):
+        """Sanoq Yangi yil KECHASIGACHA (31-dekabr) hisoblanadi: 8-dekabr -> 23, 30-dekabr -> 1, 31-dekabr -> 0."""
+        return (self.ny - timedelta(days=1) - d).days
     def _dt(self, s): return datetime.fromisoformat(s)
     def _iso(self, dt): return dt.astimezone(timezone.utc).isoformat()
     def when(self, row):
@@ -79,7 +81,7 @@ class Manager:
 
     def choose_kind(self, d, i):
         dl = self.days_left(d); rnd = random.Random(f"{d}:{i}")
-        if i == 0: return "countdown" if dl >= 1 else "newyear" if dl == 0 else "quote"
+        if i == 0: return "countdown" if dl >= 1 else "newyear" if dl >= -1 else "quote"   # 31-dekabr va 1-yanvar: tabrik
         pool = [k for k in SLOT_POOLS.get(i, EXTRA_POOL) if k != "video" or self.video_on]
         today = {r["kind"] for r in self._q("SELECT kind FROM mm_posts WHERE for_date=?", str(d))}
         prev = self._1("SELECT kind FROM mm_posts WHERE for_date=? AND slot=?", str(d - timedelta(days=1)), i)
@@ -112,7 +114,8 @@ class Manager:
             return dict(text=q["q"] + "\n" + q["e"], params={"i": texts.QUIZ.index(q)}, design="quiz")
         pool_all = texts.NEWYEAR if kind == "newyear" else texts.POOLS[kind]; pool = [t for t in pool_all if checks.most_similar(t, hist) < .45] or pool_all
         body = rnd.choice(pool); head, titles = texts.HEAD[kind]; tpl, style, fmt = designs.pick_design(rnd, recent)
-        p = dict(template=tpl, style=style, fmt="square" if kind in ("gif", "video") else fmt, head=head, title=rnd.choice(titles), body=body, seed=rnd.randrange(1, 999))
+        hook, rest = body.split("\n", 1) if kind in ("fact", "tip") and "\n" in body else ("", body)
+        p = dict(kind=kind, template=tpl, style=style, fmt="portrait" if kind in ("gif", "video") else fmt, head=head, title=rnd.choice(titles), hook=hook, body=rest, seed=rnd.randrange(1, 999))
         return dict(text=body, params=p, design=f"{p['template']}/{p['style']}/{p['fmt']}")
 
     def _render(self, pid, tries, kind, cand):
@@ -153,9 +156,15 @@ class Manager:
 
     # ------------------------------------------------------------ yuborish
     def caption(self, row):
-        kind, body = row["kind"], row["text"]; rnd = random.Random(row["id"]); tags = texts.TAGS.get(kind, "#yangiyil2027")
-        main = body if kind in ("countdown", "newyear") else LEAD.get(kind, "🎄 ") + body
-        return f"{main}\n\n{rnd.choice(CTA)}\n\n{tags}"
+        """Kanal sarlavhasi (Telegram HTML): chiroyli tuzilma — sarlavha qalin, asosiy matn iqtibos ichida, pastda tugma matni va teglar."""
+        kind, body = row["kind"], row["text"]; rnd = random.Random(row["id"]); tags = texts.TAGS.get(kind, "#yangiyil2027"); e = lambda t: html.escape(t, quote=False)
+        if kind in ("countdown", "newyear"):
+            first, _, rest = body.partition("\n"); main = f"<b>{e(first)}</b>" + (f"\n{e(rest)}" if rest else "")
+        elif kind in ("fact", "tip"):
+            hook, _, rest = body.partition("\n"); main = f"{'💡' if kind == 'fact' else '🎁'} <b>{e(texts.HEAD[kind][0]).capitalize() if kind == 'fact' else 'Maslahat'}</b>\n\n<b>{e(hook)}</b>" + (f"\n<blockquote>{e(rest)}</blockquote>" if rest else "")
+        elif kind == "quote": main = f"✨ <i>«{e(body)}»</i>"
+        else: main = f"{LEAD.get(kind, '🎄 ')}<blockquote>{e(body)}</blockquote>"
+        return f"{main}\n\n<i>{e(rnd.choice(CTA))}</i>\n\n{tags}"
 
     def markup(self, row):
         likes = row["likes"]; kb = [[{"text": f"🎄 Yoqdi · {likes}" if likes else "🎄 Yoqdi", "callback_data": f"mm:l:{row['id']}"}]]
@@ -175,7 +184,7 @@ class Manager:
             return self.bot.api("sendPoll", chat_id=chat, question=q["q"], options=[{"text": o} for o in q["o"]], type="quiz", correct_option_id=q["a"], explanation=q["e"])
         path = self._ensure_media(row); mk = row["media_kind"]; method, field, ctype, fn = {"photo": ("sendPhoto", "photo", "image/jpeg", "post.jpg"), "animation": ("sendAnimation", "animation", "image/gif", "post.gif"), "video": ("sendVideo", "video", "video/mp4", "post.mp4")}[mk]
         with open(path, "rb") as f: data = f.read()
-        return self.bot.send_media(method, field, chat, data, fn, ctype, self.caption(row), self.markup(row) if channel else None)
+        return self.bot.send_media(method, field, chat, data, fn, ctype, self.caption(row), self.markup(row) if channel else None, parse_mode="HTML")
 
     def publish(self, pid):
         with self.lock:
@@ -336,12 +345,19 @@ class Manager:
         with self.lock:
             self.expire(now)
             if self.paused: return
-            self.snapshot_members(); self.plan(now); self.flush_markup()
+            self.snapshot_members(); self.fix_stale_countdowns(); self.plan(now); self.flush_markup()
             for r in self._q("SELECT * FROM mm_posts WHERE status='planned' ORDER BY slot_at"):
                 if self._dt(r["slot_at"]) - timedelta(minutes=self.prep) <= now and (self._admins() or self.auto): self.prepare(r["id"])
             for r in self._q("SELECT * FROM mm_posts WHERE status='approved' ORDER BY slot_at"):
                 if self._dt(r["slot_at"]) <= now: self.publish(r["id"])
             for r in self._q("SELECT id FROM mm_posts WHERE status='posted' AND posted_at<?", self._iso(now - timedelta(days=3))): self._cleanup(r["id"])
+
+    def fix_stale_countdowns(self):
+        """Joylanmagan sanoq postida kun soni noto'g'ri bo'lsa (masalan, eski hisob bilan tayyorlangan) — qayta tayyorlashga qaytaradi."""
+        for r in self._q("SELECT id, for_date, params FROM mm_posts WHERE kind='countdown' AND status IN('pending','approved','error') AND params IS NOT NULL"):
+            try: bad = json.loads(r["params"]).get("days") != self.days_left(date.fromisoformat(r["for_date"]))
+            except (ValueError, TypeError): bad = True
+            if bad: self.db.execute("UPDATE mm_posts SET status='planned', text=NULL, params=NULL, media_kind=NULL, design=NULL WHERE id=?", (r["id"],))
 
     def _cleanup(self, pid):
         try:

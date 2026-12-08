@@ -1,10 +1,10 @@
 """Post medialari: rasm (12 dizayn x 3 shrift x 2 format), GIF (Pillow), video (FFmpeg). Hammasi params (JSON) dan qayta yaratiladi: fayl yo'qolsa ham muammo yo'q."""
 import io, math, os, random, shutil, subprocess
 from PIL import Image, ImageDraw, ImageFilter
-from ..cards.render import render_card, TEMPLATE_ORDER, STYLE_ORDER
+from . import premium as P
 from .countdown import render_countdown, A
 
-HANDLE = "@Yangiyil_Tabrigi2027"
+HANDLE = P.HANDLE
 _logo = None
 
 def has_ffmpeg(): return shutil.which("ffmpeg") is not None
@@ -16,48 +16,39 @@ def logo(size):
     im.putalpha(m); return im
 
 def pick_design(rnd, recent):
-    """Yaqinda ishlatilmagan dizayn: (shablon, shrift, format). recent = oxirgi dizaynlar ro'yxati («shablon/shrift/format»)."""
-    used_t = [r.split("/")[0] for r in recent[:8]]
-    pool = [t for t in TEMPLATE_ORDER if t not in used_t] or TEMPLATE_ORDER
-    return rnd.choice(pool), rnd.choice(STYLE_ORDER), rnd.choice(["square", "portrait"])
+    """Yaqinda ishlatilmagan dizayn: (mavzu-rang, bezak, format). recent = oxirgi dizaynlar («mavzu/bezak/format»)."""
+    used_t = [r.split("/")[0] for r in recent[:4]]; used_d = [r.split("/")[1] for r in recent[:2] if r.count("/") >= 2]
+    themes = [t for t in P.THEME_ORDER if t not in used_t] or P.THEME_ORDER; decors = [d for d in P.DECORS if d not in used_d] or P.DECORS
+    return rnd.choice(themes), rnd.choice(decors), rnd.choice(["portrait", "portrait", "portrait", "square"])
 
 def card_image(p) -> Image.Image:
-    """p: dict(template, style, fmt, head, title, body, seed). Kanal belgisi va logotip bilan."""
-    img = render_card(p["template"], p["fmt"], p["title"], "Bayram kayfiyati", p["body"], 2027, seed=p.get("seed", 7), style=p["style"], headline=p["head"], footer=HANDLE, strict=True).convert("RGBA")
-    W, H = img.size; s = int(W * .105); pad = int(W * .08); img.alpha_composite(logo(s), (pad + 26, H - pad - s - 18))
-    return img.convert("RGB")
+    """p: dict(kind, template, style, fmt, head, title, hook, body, seed) -> premium kartochka (RGB)."""
+    return P.render_still(p)
 
-def _snow(n, seed, size):
-    r = random.Random(seed); return [dict(x=r.random() * size, y=r.random() * size, k=r.choice((1, 1, 2)), rad=r.choice((2, 2, 3, 4)), ph=r.random() * math.tau, sw=r.choice((1, 1, 2)), a=r.randrange(130, 235)) for _ in range(n)]
+def _ease(x): x = max(0.0, min(1.0, x)); return x * x * (3 - 2 * x)
 
-def _snow_layer(flakes, t, size):
-    """t in [0,1): har bir parcha butun aylanish qiladi => GIF/video uzluksiz takrorlanadi."""
-    L = Image.new("RGBA", (size, size), (0, 0, 0, 0)); d = ImageDraw.Draw(L)
-    for f in flakes:
-        y = (f["y"] + f["k"] * t * size) % size; x = (f["x"] + 14 * math.sin(f["ph"] + math.tau * f["sw"] * t)) % size; r = f["rad"] * size / 540
-        d.ellipse((x - r, y - r, x + r, y + r), fill=(255, 255, 255, f["a"]))
-    return L
-
-def render_gif(p, path, size=540, frames=24, ms=70):
-    base = card_image({**p, "fmt": "square"}).resize((size, size), Image.LANCZOS).convert("RGBA"); flakes = _snow(70, p.get("seed", 7), size); out = []
-    pal = base.convert("RGB").quantize(colors=200, method=Image.MEDIANCUT)
-    for i in range(frames):
-        fr = base.copy(); fr.alpha_composite(_snow_layer(flakes, i / frames, size)); out.append(fr.convert("RGB").quantize(palette=pal, dither=Image.Dither.NONE))
-    out[0].save(path, save_all=True, append_images=out[1:], duration=ms, loop=0, disposal=2)
+def render_gif(p, path, width=480, frames=28, ms=80):
+    """Uzluksiz takrorlanadigan GIF: chiroqlar yilt-yilt, qor, yaltirash va matn ustidan o'tuvchi nur."""
+    post = P.Post({**p, "fmt": p.get("fmt") if p.get("fmt") in P.SIZES else "portrait"}); out = []
+    imgs = [post.frame(i / frames, width, shine=_ease((i - 4) / (frames - 10)) if 4 <= i <= frames - 6 else None) for i in range(frames)]
+    strip = Image.new("RGB", (width, imgs[0].height * 3)); [strip.paste(imgs[k], (0, imgs[0].height * j)) for j, k in enumerate((0, frames // 3, 2 * frames // 3))]
+    pal = strip.quantize(colors=250, method=Image.Quantize.MEDIANCUT, dither=Image.Dither.NONE)
+    for im in imgs: out.append(im.quantize(palette=pal, dither=Image.Dither.FLOYDSTEINBERG))
+    out[0].save(path, save_all=True, append_images=out[1:], duration=ms, loop=0, disposal=1, optimize=False)
     return path
 
-def render_video(p, path, size=720, secs=7, fps=24):
+def render_video(p, path, width=720, secs=8, fps=24):
+    """Kirish animatsiyasi (panel -> matn), sekin yaqinlashuvchi fon, yilt-yilt chiroqlar, qor, nur o'tishi, oxirida so'nish."""
     if not has_ffmpeg(): raise RuntimeError("ffmpeg topilmadi")
-    big = card_image({**p, "fmt": "square"}); n = secs * fps; flakes = _snow(90, p.get("seed", 7), size)
-    cmd = ["ffmpeg", "-y", "-loglevel", "error", "-f", "image2pipe", "-framerate", str(fps), "-vcodec", "mjpeg", "-i", "-", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "25", "-preset", "veryfast", "-movflags", "+faststart", "-an", path]
+    post = P.Post({**p, "fmt": p.get("fmt") if p.get("fmt") in P.SIZES else "portrait"}); n = secs * fps; oh = int(post.H * width / post.W) // 2 * 2
+    cmd = ["ffmpeg", "-y", "-loglevel", "error", "-f", "image2pipe", "-framerate", str(fps), "-vcodec", "mjpeg", "-i", "-", "-vf", f"scale={width}:{oh}", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "22", "-preset", "veryfast", "-movflags", "+faststart", "-an", path]
     pr = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=subprocess.PIPE)
     try:
         for i in range(n):
-            z = 1.0 + .07 * i / n; c = int(big.width / z); o = (big.width - c) // 2
-            fr = big.crop((o, o, o + c, o + c)).resize((size, size), Image.LANCZOS).convert("RGBA"); fr.alpha_composite(_snow_layer(flakes, i / n, size)); fr = fr.convert("RGB")
-            fade = min(1, i / 12, (n - 1 - i) / 12)
-            if fade < 1: fr = Image.blend(Image.new("RGB", fr.size, (0, 0, 0)), fr, max(0, fade))
-            b = io.BytesIO(); fr.save(b, "JPEG", quality=92); pr.stdin.write(b.getvalue())
+            t = i / fps; ph = (i / n) % 1.0
+            fr = post.frame(ph, width, zoom=1.0 + .06 * i / n, panel_a=_ease((t - .15) / .8), text_a=_ease((t - .8) / .9), rise=int(26 * (1 - _ease((t - .8) / 1.1))),
+                            shine=_ease((t - 3.2) / 2.2) if 3.2 <= t <= 5.4 else None, fade=min(1.0, (secs - t) / .6, .35 + t / .6))
+            b = io.BytesIO(); fr.save(b, "JPEG", quality=93); pr.stdin.write(b.getvalue())
         pr.stdin.close(); err = pr.stderr.read().decode()[-300:]
         if pr.wait() != 0: raise RuntimeError("ffmpeg: " + err)
     finally:
