@@ -3,6 +3,7 @@ import json, random, re, secrets, sqlite3, threading
 from datetime import datetime, timezone
 from pathlib import Path
 from .scoring import score as _score
+from .moderation import has_bad_words
 
 N_Q = 12
 # reward code -> friends needed. One decoration per threshold, granted once (UNIQUE(user_id, code)).
@@ -40,6 +41,11 @@ class Service:
             self.db.execute("ALTER TABLE box_letters ADD COLUMN thanked INTEGER NOT NULL DEFAULT 0")   # egasi «rahmat» bosganmi
         if "box_opened" not in [r["name"] for r in self.db.execute("PRAGMA table_info(users)")]:
             self.db.execute("ALTER TABLE users ADD COLUMN box_opened INTEGER NOT NULL DEFAULT 0")  # quti ochilgani haqida xabar yuborilganmi
+        if "hidden" not in [r["name"] for r in self.db.execute("PRAGMA table_info(box_group_letters)")]:
+            self.db.execute("ALTER TABLE box_group_letters ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0")   # o'chirilgan / shikoyat qilingan
+        for table, col, ddl in (("box_letters", "anon", "INTEGER NOT NULL DEFAULT 0"), ("box_letters", "voice", "TEXT"), ("users", "source", "TEXT"), ("users", "ref_uid", "INTEGER")):
+            if col not in [r["name"] for r in self.db.execute(f"PRAGMA table_info({table})")]:
+                self.db.execute(f"ALTER TABLE {table} ADD COLUMN {col} {ddl}")
         self.bank = json.load(open(questions_path, encoding="utf-8"))
         if len(self.bank) < N_Q: raise ValueError("question bank has fewer than 12 questions")
         self.admins = set(admin_ids); self.unlock_at = datetime.fromisoformat(unlock_at)
@@ -211,11 +217,12 @@ class Service:
 
     # ---------- wishes (server decides visibility)
     def locked(self): return self.now() < self.unlock_at
-    def time_info(self): return {"now": iso(self.now()), "unlock_at": iso(self.unlock_at), "locked": self.locked()}
+    def time_info(self): return {"now": iso(self.now()), "unlock_at": iso(self.unlock_at), "locked": self.locked(), "new_year": iso(self.box_unlock)}
 
     def add_wish(self, user, text, recipient_code=None):
         text = (text or "").strip()
         if not (1 <= len(text) <= 200): raise ApiError(422, "bad_text")
+        self._check_words(text)
         rid = None
         if recipient_code:
             t = self._1("SELECT owner_id FROM trees WHERE invite_code=?", recipient_code)
@@ -262,12 +269,12 @@ class Service:
 
     def my_box(self, user):
         """Egasi ko'radigan holat. Qulfda: faqat ishoralar (bosh harf + vaqt), matn va to'liq ism HECH QACHON yuborilmaydi."""
-        rows = self._q("SELECT l.id, l.sender_id, l.text, l.created_at, l.thanked, u.first_name FROM box_letters l JOIN users u ON u.id=l.sender_id WHERE l.owner_id=? AND l.reported=0 ORDER BY l.id", user["id"])
+        rows = self._q("SELECT l.id, l.sender_id, l.text, l.created_at, l.thanked, l.anon, l.voice, u.first_name FROM box_letters l JOIN users u ON u.id=l.sender_id WHERE l.owner_id=? AND l.reported=0 ORDER BY l.id", user["id"])
         out = {"code": self._box_code(user), "count": len(rows), "self_count": sum(1 for r in rows if r["sender_id"] == user["id"]), "max_chars": self.BOX_MAX_CHARS, **self._box_times()}
         if self.box_locked():
-            out["hints"] = [{"self": r["sender_id"] == user["id"], "initial": ((r["first_name"] or "?")[:1]).upper(), "at": r["created_at"]} for r in rows]
+            out["hints"] = [{"self": r["sender_id"] == user["id"], "initial": "?" if r["anon"] else ((r["first_name"] or "?")[:1]).upper(), "at": r["created_at"]} for r in rows]
         else:
-            out["letters"] = [{"id": r["id"], "self": r["sender_id"] == user["id"], "from": r["first_name"] or "", "text": r["text"], "at": r["created_at"], "thanked": bool(r["thanked"])} for r in rows]
+            out["letters"] = [{"id": r["id"], "self": r["sender_id"] == user["id"], "from": "" if r["anon"] else (r["first_name"] or ""), "anon": bool(r["anon"]), "voice": bool(r["voice"]), "text": r["text"], "at": r["created_at"], "thanked": bool(r["thanked"])} for r in rows]
         return out
 
     def box_public(self, user, code):
@@ -276,10 +283,11 @@ class Service:
         mine = self._1("SELECT COUNT(*) c FROM box_letters WHERE owner_id=? AND sender_id=?", o["id"], user["id"])["c"]
         return {"owner_name": o["first_name"] or "", "is_owner": o["id"] == user["id"], "mine": mine, "left": max(0, self.BOX_PER_SENDER - mine), "max_chars": self.BOX_MAX_CHARS, **self._box_times()}
 
-    def box_send(self, user, code, text):
+    def box_send(self, user, code, text, anon=False, voice=None):
         """code=None -> o'zimga maktub. Boshqa odamning qutisiga: kod bilan."""
         text = (text or "").strip() if isinstance(text, str) else ""
         if not (1 <= len(text) <= self.BOX_MAX_CHARS): raise ApiError(422, "bad_text")
+        self._check_words(text)
         with self._tx():
             if code:
                 o = self._1("SELECT * FROM users WHERE box_code=? AND blocked=0", code)
@@ -287,7 +295,7 @@ class Service:
             else: o = user
             if not self.box_locked(): raise ApiError(409, "box_open")
             if self._1("SELECT COUNT(*) c FROM box_letters WHERE owner_id=? AND sender_id=?", o["id"], user["id"])["c"] >= self.BOX_PER_SENDER: raise ApiError(429, "letter_limit")
-            lid = self.db.execute("INSERT INTO box_letters(owner_id,sender_id,text,created_at) VALUES(?,?,?,?)", (o["id"], user["id"], text, iso(self.now()))).lastrowid
+            lid = self.db.execute("INSERT INTO box_letters(owner_id,sender_id,text,created_at,anon,voice) VALUES(?,?,?,?,?,?)", (o["id"], user["id"], text, iso(self.now()), 1 if anon and o["id"] != user["id"] else 0, voice)).lastrowid
             if o["id"] != user["id"]: self._notify(o["id"], "box_letter", {"count": self.box_count(o["id"])}, f"boxletter:{lid}")
         return {"ok": True, "id": lid, "count": self.box_count(o["id"]), "owner_name": o["first_name"] or ""}
 
@@ -316,10 +324,10 @@ class Service:
     def box_recap(self, user):
         """Ochilgan quti haqida kartochka uchun raqamlar. Faqat bosh harflar (ism emas) - ommaviy rasmda do'stlar ismi chiqmaydi."""
         if self.box_locked(): raise ApiError(409, "box_locked")
-        rows = self._q("SELECT l.sender_id, u.first_name FROM box_letters l JOIN users u ON u.id=l.sender_id WHERE l.owner_id=? AND l.reported=0 AND l.sender_id<>? ORDER BY l.id", user["id"], user["id"])
+        rows = self._q("SELECT l.sender_id, l.anon, u.first_name FROM box_letters l JOIN users u ON u.id=l.sender_id WHERE l.owner_id=? AND l.reported=0 AND l.sender_id<>? ORDER BY l.id", user["id"], user["id"])
         seen = []
         for r in rows:
-            if r["sender_id"] not in [x[0] for x in seen]: seen.append((r["sender_id"], ((r["first_name"] or "?")[:1]).upper()))
+            if r["sender_id"] not in [x[0] for x in seen]: seen.append((r["sender_id"], "?" if r["anon"] else ((r["first_name"] or "?")[:1]).upper()))
         total = self.box_count(user["id"])
         if not total: raise ApiError(404, "empty_box")
         return {"year": self.unlock_at.year + 1, "count": total, "friends": len(seen), "initials": [x[1] for x in seen][:6], "code": self._box_code(user)}
@@ -343,6 +351,7 @@ class Service:
     def group_create(self, user, name):
         name = (name or "").strip() if isinstance(name, str) else ""
         if not self.GROUP_NAME_RE.match(name): raise ApiError(422, "bad_name")
+        self._check_words(name)
         with self._tx():
             if self._1("SELECT COUNT(*) c FROM box_groups WHERE owner_id=?", user["id"])["c"] >= self.GROUP_MAX: raise ApiError(429, "group_limit")
             code = "grp_" + secrets.token_urlsafe(9)[:12]
@@ -351,7 +360,7 @@ class Service:
         return self.group_view(user, code)
 
     def my_groups(self, user):
-        rows = self._q("SELECT g.code,g.name,g.owner_id,(SELECT COUNT(*) FROM box_group_letters l WHERE l.group_id=g.id) n,(SELECT COUNT(*) FROM box_group_members m WHERE m.group_id=g.id) members FROM box_groups g JOIN box_group_members me ON me.group_id=g.id AND me.user_id=? ORDER BY g.id DESC", user["id"])
+        rows = self._q("SELECT g.code,g.name,g.owner_id,(SELECT COUNT(*) FROM box_group_letters l WHERE l.group_id=g.id AND l.hidden=0) n,(SELECT COUNT(*) FROM box_group_members m WHERE m.group_id=g.id) members FROM box_groups g JOIN box_group_members me ON me.group_id=g.id AND me.user_id=? ORDER BY g.id DESC", user["id"])
         return {"groups": [{"code": r["code"], "name": r["name"], "count": r["n"], "members": r["members"], "mine": r["owner_id"] == user["id"]} for r in rows]}
 
     def group_join(self, user, code):
@@ -362,24 +371,101 @@ class Service:
     def group_view(self, user, code):
         """Havolani ochgan odam avtomatik a'zo bo'ladi. Qulfda: faqat son va bosh harflar; ochilgach: maktublar (yozuvchi ismi bilan, faqat a'zolarga)."""
         g = self.group_join(user, code); gid = g["id"]; locked = self.box_locked()
-        rows = self._q("SELECT l.id,l.sender_id,l.text,l.created_at,u.first_name FROM box_group_letters l JOIN users u ON u.id=l.sender_id WHERE l.group_id=? ORDER BY l.id", gid)
-        mine = sum(1 for r in rows if r["sender_id"] == user["id"])
+        rows = self._q("SELECT l.id,l.sender_id,l.text,l.created_at,u.first_name FROM box_group_letters l JOIN users u ON u.id=l.sender_id WHERE l.group_id=? AND l.hidden=0 ORDER BY l.id", gid)
+        mine = self._1("SELECT COUNT(*) c FROM box_group_letters WHERE group_id=? AND sender_id=?", gid, user["id"])["c"]   # o'chirilganlar ham limitga kiradi
         out = {"code": g["code"], "name": g["name"], "is_owner": g["owner_id"] == user["id"], "count": len(rows), "mine": mine, "left": max(0, self.GROUP_PER_SENDER - mine), "max_chars": self.BOX_MAX_CHARS,
                "members": self._1("SELECT COUNT(*) c FROM box_group_members WHERE group_id=?", gid)["c"], **self._box_times()}
         if locked: out["hints"] = [{"self": r["sender_id"] == user["id"], "initial": ((r["first_name"] or "?")[:1]).upper(), "at": r["created_at"]} for r in rows]
-        else: out["letters"] = [{"self": r["sender_id"] == user["id"], "from": r["first_name"] or "", "text": r["text"], "at": r["created_at"]} for r in rows]
+        else: out["letters"] = [{"id": r["id"], "self": r["sender_id"] == user["id"], "from": r["first_name"] or "", "text": r["text"], "at": r["created_at"]} for r in rows]
         return out
 
     def group_send(self, user, code, text):
         text = (text or "").strip() if isinstance(text, str) else ""
         if not (1 <= len(text) <= self.BOX_MAX_CHARS): raise ApiError(422, "bad_text")
+        self._check_words(text)
         with self._tx():
             g = self.group_join(user, code)
             if not self.box_locked(): raise ApiError(409, "box_open")
             if self._1("SELECT COUNT(*) c FROM box_group_letters WHERE group_id=? AND sender_id=?", g["id"], user["id"])["c"] >= self.GROUP_PER_SENDER: raise ApiError(429, "letter_limit")
             lid = self.db.execute("INSERT INTO box_group_letters(group_id,sender_id,text,created_at) VALUES(?,?,?,?)", (g["id"], user["id"], text, iso(self.now()))).lastrowid
-            if g["owner_id"] != user["id"]: self._notify(g["owner_id"], "group_letter", {"name": g["name"], "count": self._1("SELECT COUNT(*) c FROM box_group_letters WHERE group_id=?", g["id"])["c"]}, f"grpletter:{lid}")
+            if g["owner_id"] != user["id"]: self._notify(g["owner_id"], "group_letter", {"name": g["name"], "count": self._1("SELECT COUNT(*) c FROM box_group_letters WHERE group_id=? AND hidden=0", g["id"])["c"]}, f"grpletter:{lid}")
         return {"ok": True, "id": lid}
+
+    # ---------- moderatsiya: o'chirish va shikoyat
+    def _check_words(self, text):
+        if has_bad_words(text): raise ApiError(422, "bad_words")
+
+    def letter_remove(self, user, letter_id, group=False, report=False):
+        """Quti egasi (guruhda: guruh egasi) maktubni o'chiradi. Shikoyat: egasi yoki guruh a'zosi; maktub yashiriladi va adminga yoziladi."""
+        if self.box_locked(): raise ApiError(409, "box_locked")
+        if not isinstance(letter_id, int): raise ApiError(422, "bad_id")
+        with self._tx():
+            if group:
+                l = self._1("SELECT l.*, g.owner_id gowner FROM box_group_letters l JOIN box_groups g ON g.id=l.group_id JOIN box_group_members m ON m.group_id=g.id AND m.user_id=? WHERE l.id=? AND l.hidden=0", user["id"], letter_id)
+                if not l or (not report and l["gowner"] != user["id"]): raise ApiError(404, "not_found")
+                self.db.execute("UPDATE box_group_letters SET hidden=1 WHERE id=?", (letter_id,))
+            else:
+                l = self._1("SELECT * FROM box_letters WHERE id=? AND owner_id=? AND reported=0", letter_id, user["id"])
+                if not l: raise ApiError(404, "not_found")
+                self.db.execute("UPDATE box_letters SET reported=? WHERE id=?", (2 if report else 1, letter_id))
+            if report:
+                kind = "group" if group else "box"
+                self.db.execute("INSERT INTO reports(reporter_id,target,reason,created_at) VALUES(?,?,?,?)", (user["id"], f"{kind}:{letter_id}", "letter", iso(self.now())))
+        return {"ok": True}
+
+    def recent_reports(self, limit=10):
+        """Admin panel uchun (chaqiruvchi admin ekanini o'zi tekshiradi)."""
+        out = []
+        for r in self._q("SELECT target FROM reports ORDER BY id DESC LIMIT ?", limit):
+            kind, _, lid = r["target"].partition(":"); table = "box_group_letters" if kind == "group" else "box_letters"
+            l = self._1(f"SELECT l.text, {'NULL' if kind == 'group' else 'l.voice'} AS voice, u.tg_id, u.first_name, u.blocked FROM {table} l JOIN users u ON u.id=l.sender_id WHERE l.id=?", int(lid))
+            if l: out.append(dict(l))
+        return out
+
+    # ---------- ovozli maktub
+    VOICE_MAX_SEC = 60
+    def voice_file(self, user, letter_id):
+        if self.box_locked(): raise ApiError(409, "box_locked")
+        if not isinstance(letter_id, int): raise ApiError(422, "bad_id")
+        r = self._1("SELECT voice FROM box_letters WHERE id=? AND owner_id=? AND reported=0 AND voice IS NOT NULL", letter_id, user["id"])
+        if not r: raise ApiError(404, "not_found")
+        return r["voice"]
+
+    # ---------- o'sish: foydalanuvchi qayerdan kelgan
+    def set_source(self, user, code):
+        """Faqat yangi foydalanuvchining birinchi /start'ida yoziladi."""
+        r = self._1("SELECT source, created_at FROM users WHERE id=?", user["id"])
+        if r["source"] or (self.now() - datetime.fromisoformat(r["created_at"])).total_seconds() > 120: return
+        code = code[6:] if code.startswith("voice_") else code
+        owner = None
+        if code.startswith("box_"): src, owner = "box", self._1("SELECT id FROM users WHERE box_code=?", code)
+        elif code.startswith("grp_"): src, owner = "grp", self._1("SELECT owner_id id FROM box_groups WHERE code=?", code)
+        elif code and code != "mybox": src, owner = "tree", self._1("SELECT owner_id id FROM trees WHERE invite_code=?", code)
+        else: src = "direct"
+        ref = owner["id"] if owner and owner["id"] != user["id"] else None
+        self.db.execute("UPDATE users SET source=?, ref_uid=? WHERE id=?", (src, ref, user["id"]))
+
+    def growth(self):
+        rows = self._q("""SELECT u.source s, COUNT(*) n,
+            SUM(EXISTS(SELECT 1 FROM box_letters l WHERE l.sender_id=u.id AND l.owner_id<>u.id) OR EXISTS(SELECT 1 FROM box_group_letters g WHERE g.sender_id=u.id)) wrote,
+            SUM(u.box_code IS NOT NULL) own FROM users u WHERE u.source IS NOT NULL GROUP BY u.source ORDER BY n DESC""")
+        top = self._q("SELECT o.first_name name, COUNT(*) n FROM users u JOIN users o ON o.id=u.ref_uid GROUP BY o.id ORDER BY n DESC, o.id LIMIT 5")
+        return {"sources": [dict(r) for r in rows], "top": [dict(r) for r in top]}
+
+    # ---------- zaxira nusxa
+    def backup(self, folder, keep=7):
+        """Kuniga bitta nusxa (sarco-YYYY-MM-DD.db), oxirgi `keep` tasi saqlanadi. Yangi nusxa yaratilsa uning yo'lini qaytaradi."""
+        folder = Path(folder); folder.mkdir(parents=True, exist_ok=True)
+        dest = folder / f"sarco-{self.now().strftime('%Y-%m-%d')}.db"
+        if dest.exists(): return None
+        tmp = dest.with_suffix(".tmp")
+        with self._lock:
+            out = sqlite3.connect(tmp)
+            try: self.db.backup(out)
+            finally: out.close()
+        tmp.replace(dest)
+        for old in sorted(folder.glob("sarco-*.db"))[:-keep]: old.unlink()
+        return dest
 
     def tree_story_info(self, user):
         t = self._tree_of(user["id"])

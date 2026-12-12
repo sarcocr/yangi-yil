@@ -14,7 +14,7 @@ class Admin:
         return self.bot.api("sendMessage", **p)
 
     def panel(self, chat):
-        self._send(chat, "🛠 <b>Admin panel</b>\n\nKanal avtoposti: /preview · /plan · /stats · /pause · /resume · /auto", parse_mode="HTML", kb=[[{"text": "📊 Statistika", "callback_data": "adm:stats"}], [{"text": "📣 Hammaga xabar yuborish", "callback_data": "adm:bc"}]])
+        self._send(chat, "🛠 <b>Admin panel</b>\n\nKanal avtoposti: /preview · /plan · /stats · /pause · /resume · /auto", parse_mode="HTML", kb=[[{"text": "📊 Statistika", "callback_data": "adm:stats"}], [{"text": "📣 Hammaga xabar yuborish", "callback_data": "adm:bc"}], [{"text": "⚠️ Shikoyatlar", "callback_data": "adm:rep"}], [{"text": "📈 O‘sish", "callback_data": "adm:grow"}]])
 
     def stats_text(self):
         s = self.bot.svc.admin_overview()
@@ -46,6 +46,24 @@ class Admin:
         ack = lambda text=None, alert=False: self.bot.api("answerCallbackQuery", callback_query_id=c["id"], **({"text": text, "show_alert": alert} if text else {}))
         if tg not in self.bot.svc.admins: ack("⛔"); return
         if d == "adm:stats": ack(); self._send(chat, self.stats_text(), parse_mode="HTML")
+        elif d == "adm:grow":
+            ack(); g = self.bot.svc.growth(); names = {"box": "📬 Quti havolasi", "grp": "👥 Guruh havolasi", "tree": "🎄 Archa havolasi", "direct": "➡️ To‘g‘ridan-to‘g‘ri"}
+            lines = [f"{names.get(r['s'], r['s'])}: {r['n']} kishi · maktub yozdi {r['wrote']} · o‘z qutisini ochdi {r['own']}" for r in g["sources"]]
+            top = [f"{i}. {r['name']}: {r['n']}" for i, r in enumerate(g["top"], 1)]
+            self._send(chat, "📈 O‘sish (yangi foydalanuvchilar)\n\n" + ("\n".join(lines) or "Hali ma’lumot yo‘q.") + ("\n\nEng ko‘p olib kelganlar:\n" + "\n".join(top) if top else ""))
+        elif d == "adm:rep":
+            ack(); rows = self.bot.svc.recent_reports()
+            if not rows: self._send(chat, "Shikoyat yo‘q.")
+            for r in rows:
+                kb = None if r["blocked"] else [[{"text": "🚫 Yuboruvchini bloklash", "callback_data": f"adm:block:{r['tg_id']}"}]]
+                if r["voice"]:
+                    try: self.bot.api("sendVoice", chat_id=chat, voice=r["voice"])
+                    except Exception: log.exception("report voice failed")
+                self._send(chat, f"⚠️ {r['first_name']} (id {r['tg_id']}){' — bloklangan' if r['blocked'] else ''}\n\n{r['text']}", kb=kb)
+        elif d.startswith("adm:block:"):
+            target = int(d.rsplit(":", 1)[1])
+            if target in self.bot.svc.admins: ack("Adminni bloklab bo‘lmaydi", True); return
+            self.bot.svc.admin_block(u, target); ack("Bloklandi", True)
         elif d == "adm:bc":
             ack(); self.wait.add(tg); self._send(chat, "✍️ Yuboriladigan xabarni shu yerga yozing (matn, rasm, video — istalgani; bitta xabar).\nBekor qilish: /bekor", kb=[[{"text": "❌ Bekor qilish", "callback_data": "adm:x"}]])
         elif d == "adm:x": ack("Bekor qilindi"); self.wait.discard(tg); self.staged.pop(tg, None)

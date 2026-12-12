@@ -31,6 +31,13 @@ T = {
         "helptxt": "SARCO: grow a tree, send the link to friends and see how well they know you. Menu buttons open the Mini App.",
         "n_friend": "✅ {f} finished the game: {s}/12", "n_reward": "🎁 Your tree got a new ornament!", "soon": "Coming soon", "saved": "Language saved ✅", "blocked": "Your account is blocked."}}
 
+GRP_BTN = {"uz": "👥 Sinf / jamoa qutisi", "ru": "👥 Ящик класса / команды", "en": "👥 Class / team box"}
+
+VOICE = {
+ "uz": {"ask": "🎤 {n} uchun ovozli maktub yozing: mikrofonni bosib turing (60 soniyagacha). 1-yanvarda eshitadi.\nBekor qilish: /menu", "only": "🎤 Ovozli xabar yuboring yoki /menu bilan bekor qiling.", "long": "Xabar 60 soniyadan uzun. Qisqaroq qilib yuboring.", "done": "🔒 Ovozli maktub muhrlandi! 1-yanvar 00:00 da ochiladi.\nEndi o‘z qutingizni oching 👇", "limit": "Bu qutiga 3 tadan ko‘p maktub yozib bo‘lmaydi.", "fail": "Yuborib bo‘lmadi. Havoladan qayta kiring.", "label": "🎤 Ovozli maktub"},
+ "ru": {"ask": "🎤 Запишите голосовое письмо для {n} (до 60 секунд). Услышит 1 января.\nОтмена: /menu", "only": "🎤 Отправьте голосовое или отмените через /menu.", "long": "Дольше 60 секунд. Запишите покороче.", "done": "🔒 Голосовое письмо запечатано! Откроется 1 января в 00:00.\nТеперь откройте свой ящик 👇", "limit": "В этот ящик не больше 3 писем.", "fail": "Не удалось. Откройте ссылку ещё раз.", "label": "🎤 Голосовое письмо"},
+ "en": {"ask": "🎤 Record a voice letter for {n} (up to 60 seconds). They will hear it on 1 January.\nCancel: /menu", "only": "🎤 Send a voice message, or cancel with /menu.", "long": "Longer than 60 seconds. Please record a shorter one.", "done": "🔒 Voice letter sealed! It opens on 1 January at 00:00.\nNow open your own box 👇", "limit": "No more than 3 letters to this box.", "fail": "Could not send. Open the link again.", "label": "🎤 Voice letter"}}
+
 PICK_ALL = "🌐 Tilni tanlang · Выберите язык · Choose your language"
 
 class Bot:
@@ -42,8 +49,9 @@ class Bot:
         self.cards = None            # CardStore (set by the HTTP server): public, expiring copies of cards for Telegram's share dialog
         self.username = ""; self._inline = False; self.clock = now_utc
         hours = [int(x) for x in os.environ.get("REMIND_HOURS", "11,16,20").replace(";", ",").split(",") if x.strip().isdigit() and 0 <= int(x) <= 23][:3]
-        self.remind_hours = hours or [11, 16, 20]                     # Asia/Tashkent local hours, at most 3 a day
+        self.remind_hours = hours or [19]                             # Asia/Tashkent local hours; default: one a day
         self.remind_until = new_year_unlock(svc.unlock_at.year + 1) + timedelta(days=1)   # stop after New Year's day
+        self.guest_first = os.environ.get("GUEST_FIRST", "1") != "0"
         self.flow = CardFlow(self); self.photo = PhotoFlow(self)
         self.gate = Gate(self, os.environ.get("REQUIRED_CHANNEL", DEFAULT_CHANNEL))   # REQUIRED_CHANNEL= (empty) turns the forced subscription off
         self.admin = Admin(self)
@@ -126,6 +134,7 @@ class Bot:
         t = T[lang]; w = lambda text, path: {"text": text, "web_app": {"url": f"{self.web}/{path}"}}
         if not self.web.startswith("https://"): w = lambda text, path: {"text": text, "callback_data": "soon"}  # Telegram requires https for web_app
         return {"inline_keyboard": [[w(t["tree"], "?go=tree")], [w(t["game"], "?go=game"), {"text": t["card"], "callback_data": "cf:new"}], [w(t["wish"], "?go=box"), w(t["res"], "?go=res")], [{"text": ex(lang)["ph_btn"], "callback_data": "ph:new"}],
+                [w(GRP_BTN[lang], "?go=grp")],
                 [w(t["me"], "?go=me"), {"text": t["lang"], "callback_data": "lang"}], [{"text": t["help"], "callback_data": "help"}]]}
     @property
     def LANGS(self): return self.langs()
@@ -141,6 +150,7 @@ class Bot:
         if p.startswith("tree_") and re.fullmatch(r"[\w-]{1,40}", p[5:45]): return p[5:45]
         if p.startswith("box_") and re.fullmatch(r"box_[\w-]{12}", p[:16]): return p[:16]
         if p.startswith("grp_") and re.fullmatch(r"grp_[\w-]{12}", p[:16]): return p[:16]
+        if p.startswith("voice_box_") and re.fullmatch(r"voice_box_[\w-]{12}", p[:22]): return p[:22]
         return "mybox" if p == "mybox" else ""
 
     def box_intro(self, chat, u, lang, code):
@@ -154,6 +164,28 @@ class Bot:
         if o["id"] == u["id"]: self.api("sendMessage", chat_id=chat, text=t["w_self"], reply_markup={"inline_keyboard": [[self._web_btn(t["m_btn"], "?go=box")]]}); return
         if not self.svc.box_locked(): self.api("sendMessage", chat_id=chat, text=t["w_open"]); return
         self.api("sendMessage", chat_id=chat, text=t["w_intro"].format(n=o["first_name"] or ""), reply_markup={"inline_keyboard": [[self._web_btn(t["w_btn"], f"?box={code}")]]})
+
+    def voice_start(self, chat, u, lang, code):
+        """«🎤 Ovozli maktub»: keyingi ovozli xabar shu qutiga tushadi."""
+        o = self.svc._1("SELECT id, first_name FROM users WHERE box_code=? AND blocked=0", code[6:])
+        if not o or o["id"] == u["id"]: return
+        if not self.svc.box_locked(): self.api("sendMessage", chat_id=chat, text=bx(lang)["w_open"]); return
+        self.svc.draft_set(u, {"step": "vc_wait", "code": code[6:]})
+        self.api("sendMessage", chat_id=chat, text=VOICE[lang]["ask"].format(n=o["first_name"] or ""))
+
+    def on_voice(self, chat, u, m):
+        """True: xabar ovozli maktub kutish holatida ishlatildi."""
+        d = self.svc.draft_get(u)
+        if not d or d["step"] != "vc_wait": return False
+        x = VOICE[u["lang"]]; v = m.get("voice"); text = (m.get("text") or "")
+        if text.startswith("/"): self.svc.draft_clear(u); return False
+        if not v: self.api("sendMessage", chat_id=chat, text=x["only"]); return True
+        if v.get("duration", 0) > self.svc.VOICE_MAX_SEC: self.api("sendMessage", chat_id=chat, text=x["long"]); return True
+        try: self.svc.box_send(u, d["code"], x["label"], voice=v["file_id"])
+        except Exception as e:
+            self.svc.draft_clear(u); self.api("sendMessage", chat_id=chat, text=x["limit"] if getattr(e, "code", "") == "letter_limit" else x["fail"]); return True
+        self.svc.draft_clear(u)
+        self.api("sendMessage", chat_id=chat, text=x["done"], reply_markup={"inline_keyboard": [[self._web_btn(bx(u["lang"])["m_btn"], "?go=box")]]}); return True
 
     def group_intro(self, chat, u, lang, code):
         x = ex(lang); g = self.svc._1("SELECT name FROM box_groups WHERE code=?", code)
@@ -197,6 +229,13 @@ class Bot:
         lang = u["lang"]; t = T[lang]
         if self.admin.on_message(m, u): return
         if self.mm.on_message(m, u): return
+        if text.startswith("/start"):
+            code = self.pcode(text[6:]); self.svc.set_source(u, code)
+            if code.startswith("voice_"): self.voice_start(chat, u, lang, code); return
+            # Do'st havolasi bilan kelgan mehmon: til va obuna so'ramasdan to'g'ri maktub yozishga (GUEST_FIRST=0 eski tartib)
+            if self.guest_first and code.startswith(("box_", "grp_")) and self.web.startswith("https://") and (not u["lang_chosen"] or not self.gate.is_member(u["tg_id"])):
+                self.box_intro(chat, u, lang, code); return
+        elif self.on_voice(chat, u, m): return
         if text.startswith("/start") and not u["lang_chosen"]:     # 1-qadam: til tanlash (obunadan oldin)
             code = self.pcode(text[6:])
             self.api("sendMessage", chat_id=chat, text=PICK_ALL, reply_markup=self.langs(code)); return
@@ -302,7 +341,8 @@ class Bot:
                 while not self.stop.is_set():
                     batch = self.svc.reminder_batch(day, slot, limit=100)
                     if not batch: break
-                    for r in batch: self._send_reminder(r, slot); sent += 1; time.sleep(0.04)   # ~25 msg/s, under Telegram's 30/s limit
+                    kind = slot if len(self.remind_hours) > 1 else now.date().toordinal() % 3   # kuniga bitta bo'lsa matn har kuni almashadi
+                    for r in batch: self._send_reminder(r, kind); sent += 1; time.sleep(0.04)   # ~25 msg/s, under Telegram's 30/s limit
                 break
         return sent
 
